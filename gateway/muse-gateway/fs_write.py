@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
-import hashlib
 import json
 import os
 import sys
@@ -93,6 +92,13 @@ async def run(args) -> dict:
     await client.connect()
     try:
         previous = await read_existing(client, args.path)
+        if previous is not None:
+            status, raw = await rpc(client, "/fs/stat", {"path": args.path}, timeout=30)
+            if status == 200 and raw.get("ok"):
+                size = (raw.get("result") or {}).get("size")
+                if isinstance(size, int) and 0 <= size < len(previous):
+                    # Drop the display-only home-file note before backing up.
+                    previous = previous[-size:] if size else b""
         backup_written = False
         if previous is not None and args.backup and previous != expected:
             old_text = previous.decode("utf-8", "replace")
@@ -101,8 +107,17 @@ async def run(args) -> dict:
         result = await write_text(client, args.path, content)
         # Read the file back through the same RPC and verify exact bytes.
         current = await read_existing(client, args.path)
-        if current is None or hashlib.sha256(current).hexdigest() != hashlib.sha256(expected).hexdigest():
+        # Some home files (including AGENTS.md) come back from fs.read with
+        # a short display-only "About this file" note prepended. The stat
+        # size and the actual suffix remain the real file bytes.
+        if current is None or len(current) < len(expected) or not current.endswith(expected):
             raise RuntimeError("verification failed: file content does not match after write")
+        status, raw = await rpc(client, "/fs/stat", {"path": args.path}, timeout=30)
+        if status != 200 or not raw.get("ok"):
+            raise RuntimeError("verification failed: fs.stat did not succeed")
+        stat = raw.get("result") or {}
+        if stat.get("size") != len(expected):
+            raise RuntimeError("verification failed: file size does not match after write")
         return {
             "ok": True,
             "path": args.path,
