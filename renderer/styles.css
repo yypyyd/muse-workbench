@@ -216,6 +216,13 @@ h1, h2, h3, p { margin: 0; }
   background: var(--panel); color: var(--muted); font-size: 12.5px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.update-pill {
+  position: fixed; right: 22px; bottom: 22px; z-index: 40;
+  padding: 9px 16px; border: 0; border-radius: 999px; cursor: pointer;
+  background: var(--accent); color: #06121f; font-size: 13px; font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0,0,0,.35);
+}
+.update-pill:disabled { opacity: .65; cursor: default; }
 
 .drawer-backdrop {
   position: fixed; inset: 0; background: rgba(2,6,12,.58); z-index: 20;

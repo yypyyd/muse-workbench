@@ -110,4 +110,76 @@ function createSecretStore({ userDataDir, safeStorage }) {
   return { settingsFile, getStatus, getApiKey, saveSettings, encryptionAvailable };
 }
 
-module.exports = { createSecretStore };
+/**
+ * Generic encrypted token store (one named token per file), same rules as
+ * the API-key store: safeStorage-encrypted at rest, session-only memory
+ * fallback, never returned to the renderer.
+ */
+function createTokenStore({ userDataDir, safeStorage, fileName }) {
+  const tokenFile = path.join(userDataDir, fileName || 'token.json');
+  let memoryToken = '';
+  let sessionOnly = false;
+
+  function encryptionAvailable() {
+    try {
+      return Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+    } catch {
+      return false;
+    }
+  }
+
+  async function readFile() {
+    try {
+      const parsed = JSON.parse(await fs.readFile(tokenFile, 'utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  async function hasToken() {
+    if (memoryToken) return true;
+    const stored = await readFile();
+    return typeof stored.encryptedToken === 'string' && stored.encryptedToken.length > 0;
+  }
+
+  async function getToken() {
+    if (memoryToken) return memoryToken;
+    const stored = await readFile();
+    if (!stored.encryptedToken || !encryptionAvailable()) return '';
+    try {
+      memoryToken = safeStorage.decryptString(Buffer.from(stored.encryptedToken, 'base64'));
+      sessionOnly = false;
+      return memoryToken;
+    } catch {
+      return '';
+    }
+  }
+
+  /** Empty value clears the token. Returns { hasToken, storage }. */
+  async function saveToken(value) {
+    const token = String(value || '').trim();
+    memoryToken = '';
+    sessionOnly = false;
+    if (!token) {
+      await fs.rm(tokenFile, { force: true }).catch(() => {});
+      return { hasToken: false, storage: 'none' };
+    }
+    if (encryptionAvailable()) {
+      const encryptedToken = safeStorage.encryptString(token).toString('base64');
+      await fs.mkdir(path.dirname(tokenFile), { recursive: true });
+      const tmp = `${tokenFile}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify({ encryptedToken }, null, 2), 'utf8');
+      await fs.rename(tmp, tokenFile);
+      memoryToken = token;
+      return { hasToken: true, storage: 'encrypted' };
+    }
+    memoryToken = token;
+    sessionOnly = true;
+    return { hasToken: true, storage: 'session' };
+  }
+
+  return { hasToken, getToken, saveToken, encryptionAvailable };
+}
+
+module.exports = { createSecretStore, createTokenStore };

@@ -48,6 +48,9 @@ function emptySettings() {
     // without a manual download. Both can be turned off in 账号设置.
     autoStart: true,
     autoUpdate: true,
+    // Source runs poll GitHub and fast-forward themselves (clean tree
+    // only), so a pushed fix lands locally without a manual pull.
+    autoPull: true,
   };
 }
 
