@@ -2,3 +2,4 @@ node_modules/
 dist/
 *.log
 build/icon.png
+.muse-dev-userdata/
