@@ -487,9 +487,7 @@ function renderStagePlaceholder() {
 function renderWorkspaceHead() {
   renderStagePlaceholder();
   if (isAdminSelected()) {
-    els.currentInfo.innerHTML = `
-      <h2>Admin · 工作台管理</h2>
-      <p>Admin 负责总览、广播派单、资料库、发布队列、转化记录和账号管理，不作为推广账号参与广播。下方是 Admin 自己的嵌入浏览器（独立分区 ${escapeHtml(ADMIN_PARTITION)}），可用于管理登录，与各推广账号分开。${state.accounts.length ? '' : '当前还没有 Muse 窗口：点击左上角「+ 新增 Muse」导入 Cookie，成功后才会出现它自己的单窗口。'}</p>`;
+    els.currentInfo.innerHTML = '<h2>Admin · 工作台管理</h2>';
     els.platformRow.innerHTML = `
       <button class="platform-btn" data-admin-panel="adminAi">🤖 Admin AI 控制台</button>
       <button class="platform-btn" data-admin-panel="overview">总览</button>
