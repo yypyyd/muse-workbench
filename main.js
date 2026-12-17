@@ -102,9 +102,19 @@ function sendUpdateStatus() {
 }
 
 let lastHeartbeatKey = '';
+let heartbeatInFlight = false;
 
 async function sendHeartbeatNow() {
-  if (!updateChecker || !heartbeatTokenStore) return false;
+  if (!updateChecker || !heartbeatTokenStore || heartbeatInFlight) return false;
+  heartbeatInFlight = true;
+  try {
+    return await sendHeartbeatOnce();
+  } finally {
+    heartbeatInFlight = false;
+  }
+}
+
+async function sendHeartbeatOnce() {
   const token = await heartbeatTokenStore.getToken().catch(() => '');
   if (!token) {
     updateStatus = { ...updateStatus, heartbeat: 'no-token' };
@@ -158,7 +168,7 @@ async function runUpdateCycle({ manual = false } = {}) {
         sendUpdateStatus();
       }
     }
-    await sendHeartbeatNow();
+    void sendHeartbeatNow();
     return withVersion(updateStatus);
   } catch {
     updateStatus = { ...updateStatus, state: updateStatus.state === 'updating' ? 'update-failed' : 'check-failed' };
@@ -175,7 +185,7 @@ function startUpdateLoop() {
   updateChecker = createUpdateChecker({
     appDir,
     execFileFn: (cmd, args, opts) => execFileAsync(cmd, args, { timeout: 180000, maxBuffer: 4 * 1024 * 1024, ...opts }),
-    fetchFn: (...args) => fetch(...args),
+    fetchFn: (url, options = {}) => fetch(url, { ...options, signal: AbortSignal.timeout(20000) }),
     version: app.getVersion(),
     machine: require('node:os').hostname(),
   });
