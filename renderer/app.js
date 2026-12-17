@@ -907,10 +907,14 @@ function openHandbookModal(kind) {
     : status.state === 'stale' ? '手册待更新' : '手册待发送';
   els.handbookText.value = window.Handbook.wrapForSend(handbookText(kind), handbookOwnerName(kind));
   els.handbookModalBackdrop.classList.remove('hidden');
+  // The embedded browser is a native view above the page: hide it or it
+  // covers the modal while the backdrop blocks every workbench control.
+  api.hideBrowser().catch(() => {});
 }
 
 function closeHandbookModal() {
   els.handbookModalBackdrop.classList.add('hidden');
+  syncBrowserLayout();
 }
 
 function bindHandbookButton(kind) {
@@ -935,6 +939,7 @@ async function sendHandbook(kind) {
   const owner = handbookOwner(kind);
   if (!owner) return;
   handbookSending = true;
+  closeHandbookModal();
   try {
     const HB = window.Handbook;
     const text = HB.wrapForSend(handbookText(kind), handbookOwnerName(kind));
@@ -2457,6 +2462,12 @@ function bindEvents() {
 
   els.cookieConfirmBtn.addEventListener('click', confirmCookieImport);
   els.handbookCloseBtn.addEventListener('click', closeHandbookModal);
+  els.handbookModalBackdrop.addEventListener('click', (event) => {
+    if (event.target === els.handbookModalBackdrop) closeHandbookModal();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !els.handbookModalBackdrop.classList.contains('hidden')) closeHandbookModal();
+  });
   els.handbookCopyBtn.addEventListener('click', async () => {
     await api.copyText(els.handbookText.value).catch(() => {});
     toast('工作手册已复制');
