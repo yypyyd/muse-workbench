@@ -1934,7 +1934,7 @@ function renderAdminAiPanel() {
         <button class="btn" id="readAdminClaudeBtn" ${aiBusy ? 'disabled' : ''}>读取 Admin Muse 回复</button>
         <button class="btn" id="copyContextPackBtn">复制上下文包</button>
       </div>
-      <p class="small-text" id="adminBridgeStatus" style="margin-top:8px"></p>
+      <p class="small-text" id="adminBridgeStatus" style="margin-top:8px">${escapeHtml(adminWatchStatus)}</p>
       <div class="field" style="margin-top:12px">
         <label for="adminClaudeReplyInput">导入 Admin Muse 回复</label>
         <textarea id="adminClaudeReplyInput" rows="5" placeholder="把 Admin Muse 返回的整段回复粘贴到这里（可带说明文字，应用会提取 JSON 计划并严格校验账号/平台）"></textarea>
@@ -2307,6 +2307,7 @@ async function deliverTasks(taskIds) {
 // --- Admin reply watcher: notice new dispatch JSON in the Admin chat -------
 
 let adminReplyWatchTimer = null;
+let adminWatchStatus = '盯守中：等待 Admin 新计划';
 
 function adminPlanHash(json) {
   let hash = 5381;
@@ -2325,7 +2326,13 @@ function startAdminReplyWatch() {
     const hash = adminPlanHash(json);
     if (hash === state.settings.lastAdminPlanHash) return;
     const parsed = AI.parseAdminClaudeReply(json, state.accounts);
-    if (!parsed.plan) return; // still streaming or invalid; wait for a valid plan
+    if (!parsed.plan) {
+      adminWatchStatus = `盯守：已读到回复但计划未通过校验（${parsed.error || '格式不完整'}）`;
+      const el = $('#adminBridgeStatus');
+      if (el) el.textContent = adminWatchStatus;
+      return; // still streaming or invalid; wait for a valid plan
+    }
+    adminWatchStatus = '盯守：已处理最新计划';
     state.settings.lastAdminPlanHash = hash;
     scheduleSave();
     if (parsed.reply) appendAdminChat('assistant', `Admin Muse：${parsed.reply}`);

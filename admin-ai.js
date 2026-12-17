@@ -247,7 +247,10 @@ function extractJsonObject(content) {
   const text = String(content ?? '').trim();
   if (!text) return null;
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidates = [fenced?.[1], text].filter(Boolean);
+  // Chat pages may inject line breaks into rendered JSON; a newline-stripped
+  // variant keeps such replies parseable.
+  const squashed = text.replace(/[\r\n]+/g, '');
+  const candidates = [fenced?.[1], text, squashed].filter(Boolean);
   for (const candidate of candidates) {
     try {
       const parsed = JSON.parse(candidate.trim());
