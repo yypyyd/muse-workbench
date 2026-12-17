@@ -1186,7 +1186,11 @@ function createDispatch() {
   scheduleSave();
   renderAll();
   toast(`Admin 已广播：生成 ${tasks.length} 条子任务`);
-  openDrawer('queue');
+  if (state.settings.autoDeliverTasks !== false) {
+    deliverTasks(tasks.map((t) => t.id));
+  } else {
+    openDrawer('queue');
+  }
 }
 
 function taskStatusClass(status) {
@@ -1206,6 +1210,7 @@ function renderQueuePanel() {
       <h3>整体进度 ${published}/${state.tasks.length}（${pct}%）</h3>
       <div class="progress"><div style="width:${pct}%"></div></div>
       <div class="actions">
+        <button class="btn small primary" data-deliver-all="1" ${taskDelivering ? 'disabled' : ''}>投递全部未投递</button>
         ${['全部', ...TASK_STATUSES].map((status) => `
           <button class="btn small ${queueFilter === status ? 'active' : ''}" data-queue-filter="${escapeHtml(status)}">
             ${escapeHtml(status)}${status === '全部' ? '' : ` ${state.tasks.filter((t) => t.status === status).length}`}
@@ -1242,8 +1247,13 @@ function renderQueuePanel() {
           ${task.gateway.error ? `<span class="small-text" style="color:var(--warn)">${escapeHtml(task.gateway.error)}</span>` : ''}
           ${task.gateway.reply ? `<details class="instruction"><summary>查看该账号 Muse 的网关回复</summary><pre class="instruction-text">${escapeHtml(task.gateway.reply)}</pre></details>` : ''}
         </div>` : ''}
+        <div class="gateway-task-status">
+          <span class="chip ${task.delivery?.status === '已投递' ? 'ready' : task.delivery?.status === '投递中' ? 'warn' : task.delivery?.status === '投递失败' ? 'bad' : ''}">投递：${escapeHtml(task.delivery?.status || '未投递')}</span>
+          ${task.delivery?.error ? `<span class="small-text" style="color:var(--warn)">${escapeHtml(task.delivery.error)}</span>` : ''}
+        </div>
         <div class="actions">
-          <button class="btn small primary" data-copy-task="${task.id}">复制派单指令</button>
+          <button class="btn small primary" data-deliver-task="${task.id}" ${taskDelivering || task.delivery?.status === '投递中' ? 'disabled' : ''}>${task.delivery?.status === '已投递' ? '重新投递' : '投递到账号窗口'}</button>
+          <button class="btn small" data-copy-task="${task.id}">复制派单指令</button>
           ${task.publishedUrl ? `<button class="btn small" data-open-task-url="${task.id}">打开发布链接</button>` : ''}
           <button class="btn small" data-locate-task="${task.id}">打开账号窗口并复制${task.draftContent ? '文案' : '指令'}</button>
           <button class="btn small" data-gateway-send-task="${task.id}" ${task.gateway?.status === '发送中' ? 'disabled' : ''}>通过网关发送给该账号 Muse</button>
@@ -1276,6 +1286,16 @@ function renderQueuePanel() {
         toast('任务已保存');
       });
     });
+  });
+  els.drawerBody.querySelectorAll('[data-deliver-all]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const ids = state.tasks.filter((t) => t.delivery?.status !== '已投递').map((t) => t.id);
+      if (!ids.length) { toast('没有未投递的任务'); return; }
+      deliverTasks(ids);
+    });
+  });
+  els.drawerBody.querySelectorAll('[data-deliver-task]').forEach((button) => {
+    button.addEventListener('click', () => deliverTasks([Number(button.dataset.deliverTask)]));
   });
   els.drawerBody.querySelectorAll('[data-copy-task]').forEach((button) => {
     button.addEventListener('click', async () => {
@@ -1542,6 +1562,7 @@ function renderSettingsPanel() {
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoPullInput" ${state.settings.autoPull !== false ? 'checked' : ''}> 源码运行自动拉取 GitHub 更新</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoSendHandbookInput" ${state.settings.autoSendHandbook !== false ? 'checked' : ''}> 导入 Cookie 后自动发送工作手册</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoDeliverTasksInput" ${state.settings.autoDeliverTasks !== false ? 'checked' : ''}> 派单确认后自动投递指令到账号窗口</label></div>
       </div>
       <div class="form-grid" style="margin-top:8px">
         <div class="field"><label title="仅限本仓库 Contents 读写权限的细粒度令牌；加密保存在本机">更新心跳令牌</label><input id="heartbeatTokenInput" type="password" autocomplete="off" placeholder="粘贴令牌后点保存；留空保存则清除"></div>
@@ -1617,6 +1638,7 @@ function renderSettingsPanel() {
     state.settings.autoUpdate = $('#autoUpdateInput').checked;
     state.settings.autoPull = $('#autoPullInput').checked;
     state.settings.autoSendHandbook = $('#autoSendHandbookInput').checked;
+    state.settings.autoDeliverTasks = $('#autoDeliverTasksInput').checked;
     scheduleSave();
     toast('直接运行设置已保存');
   });
@@ -2116,11 +2138,15 @@ async function confirmPendingPlan() {
       }
     }
     pendingPlan = null;
-    appendAdminChat('assistant', `已确认派单：创建 ${tasks.length} 条子任务进入发布队列${draftNote}。发布前请在队列确认文案，再用「打开账号窗口并复制文案/指令」到各账号窗口完成发布。`);
+    appendAdminChat('assistant', `已确认派单：创建 ${tasks.length} 条子任务进入发布队列${draftNote}。${state.settings.autoDeliverTasks !== false ? '工作台正在把指令投递到各账号窗口。' : '可在队列里点「投递到账号窗口」。'}发布前请在队列确认文案。`);
     scheduleSave();
     renderAll();
     toast(`已创建 ${tasks.length} 条子任务`);
-    openDrawer('queue');
+    if (state.settings.autoDeliverTasks !== false) {
+      deliverTasks(tasks.map((t) => t.id));
+    } else {
+      openDrawer('queue');
+    }
   } finally {
     aiBusy = false;
     if (drawerPanel === 'adminAi') renderAdminAiPanel();
@@ -2128,6 +2154,65 @@ async function confirmPendingPlan() {
   }
 }
 
+
+// --- Task delivery: push each subtask instruction into its account window --
+
+let taskDelivering = false;
+
+function setTaskDelivery(task, status, error = '') {
+  try {
+    DispatchService.updateTask(state, task.id, {
+      delivery: { status, at: new Date().toISOString(), error },
+    });
+  } catch { /* task may have been deleted mid-delivery */ }
+}
+
+async function deliverTasks(taskIds) {
+  if (taskDelivering) { toast('投递进行中，请稍候'); return; }
+  const tasks = state.tasks.filter((t) => taskIds.includes(t.id));
+  if (!tasks.length) return;
+  taskDelivering = true;
+  closeDrawer();
+  const byAccount = new Map();
+  for (const task of tasks) {
+    if (!byAccount.has(task.accountId)) byAccount.set(task.accountId, []);
+    byAccount.get(task.accountId).push(task);
+  }
+  let ok = 0;
+  let fail = 0;
+  try {
+    for (const [accountId, list] of byAccount) {
+      const account = state.accounts.find((a) => a.id === accountId);
+      if (!account) {
+        for (const task of list) { setTaskDelivery(task, '投递失败', '账号不存在'); fail += 1; }
+        continue;
+      }
+      selection = { kind: 'account', id: account.id };
+      renderAll();
+      syncBrowserLayout();
+      const key = viewKeyForAccount(account);
+      const tabId = await openBrowserTab(key, CLAUDE_HOME_URL);
+      await waitForViewLoad(key, tabId, 30000);
+      for (const task of list) {
+        setTaskDelivery(task, '投递中');
+        scheduleSave();
+        const text = task.draftContent
+          ? `${task.instruction}\n\n待确认文案草稿（发布前仍需用户确认）：\n${task.draftContent}`
+          : task.instruction;
+        const result = await api.sendChatMessage({
+          key, tabId, text, marker: `${task.accountName} → ${task.platformName}`,
+        }).catch((error) => ({ ok: false, error: error.message }));
+        if (result?.ok) { setTaskDelivery(task, '已投递'); ok += 1; }
+        else { setTaskDelivery(task, '投递失败', result?.error || '发送未确认'); fail += 1; }
+        scheduleSave();
+      }
+    }
+  } finally {
+    taskDelivering = false;
+  }
+  toast(`投递完成：成功 ${ok} 条${fail ? `，失败 ${fail} 条（队列里可重试）` : ''}`);
+  openDrawer('queue');
+}
 
 // --- Unofficial gateway-protocol route (experimental, opt-in) --------------
 

@@ -149,6 +149,15 @@
     if (patch.draftContent !== undefined) {
       task.draftContent = String(patch.draftContent || '').slice(0, 12000);
     }
+    if (patch.delivery !== undefined) {
+      const dv = patch.delivery && typeof patch.delivery === 'object' ? patch.delivery : {};
+      const allowed = ['未投递', '投递中', '已投递', '投递失败'];
+      task.delivery = {
+        status: allowed.includes(dv.status) ? dv.status : (task.delivery?.status || '未投递'),
+        at: String(dv.at || task.delivery?.at || ''),
+        error: String(dv.error || '').slice(0, 500),
+      };
+    }
     if (patch.gateway !== undefined) {
       const gw = patch.gateway && typeof patch.gateway === 'object' ? patch.gateway : {};
       const statuses = ['未发送', '发送中', '已回复', '需人工处理', '发送失败'];

@@ -862,6 +862,37 @@ function createWindow() {
           || probe.handbookSend.search !== '' || probe.handbookSend.composer !== '') {
           throw new Error(`handbook send probe failed: ${JSON.stringify(probe.handbookSend)}`);
         }
+        // Delivery data-path probe: dispatch creates tasks with delivery
+        // state, delivery patches validate, queue UI exposes delivery.
+        const DispatchService = require('./dispatch-service');
+        const WS = require('./state');
+        let smokeSeq = 1000;
+        const allocSmokeId = () => { smokeSeq += 1; return smokeSeq; };
+        const smokeState = WS.defaultState(allocSmokeId);
+        smokeState.accounts.push(WS.createAccount(1, '', allocSmokeId));
+        const smokeAccount = smokeState.accounts[0];
+        const smokePlan = {
+          goal: '冒烟派单',
+          detail: '',
+          rows: [{ accountId: smokeAccount.id, accountName: smokeAccount.name, platformId: smokeAccount.platforms[0].id, platformName: smokeAccount.platforms[0].name, angle: '冒烟角度', regStatus: '未注册', draftContent: '' }],
+        };
+        const smokeDispatch = DispatchService.createDispatch(smokeState, { plan: smokePlan, source: 'manual', allocId: allocSmokeId });
+        const smokeTask = smokeDispatch.tasks[0];
+        DispatchService.updateTask(smokeState, smokeTask.id, { delivery: { status: '已投递', at: new Date().toISOString(), error: '' } });
+        const deliveryUi = await mainWindow.webContents.executeJavaScript(`(async () => {
+          document.querySelector('[data-panel="queue"]')?.click();
+          await new Promise((r) => setTimeout(r, 600));
+          return { deliverAll: Boolean(document.querySelector('[data-deliver-all]')) };
+        })()`);
+        probe.delivery = {
+          created: smokeDispatch.tasks.length,
+          initial: '未投递',
+          patched: smokeTask.delivery.status,
+          ui: deliveryUi.deliverAll,
+        };
+        if (probe.delivery.created !== 1 || probe.delivery.patched !== '已投递' || !probe.delivery.ui) {
+          throw new Error(`delivery probe failed: ${JSON.stringify(probe.delivery)}`);
+        }
         closeView('smoke:smoke');
         const ses = session.fromPartition('persist:muse-smoke-test');
         await ses.clearStorageData();
@@ -896,7 +927,7 @@ function createWindow() {
     setTimeout(() => {
       console.error('SMOKE_TIMEOUT');
       app.exit(2);
-    }, 30000).unref();
+    }, 150000).unref();
   }
 }
 

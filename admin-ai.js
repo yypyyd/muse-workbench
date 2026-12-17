@@ -493,6 +493,7 @@ function buildTasksFromPlan({ plan, accounts, batchId, allocId, buildInstruction
         : `${row.accountName} → ${row.platformName}\n\n推广目标：${plan.goal}\n专属角度：${row.angle}\n\n发布前把最终文案发我确认；完成后回报发布链接。`,
       source: source || 'admin-ai',
       gateway: { status: '未发送', reply: '', error: '', sentAt: '', repliedAt: '', attempts: 0 },
+      delivery: { status: '未投递', at: '', error: '' },
       createdAt: new Date().toISOString(),
     };
   });
@@ -512,6 +513,7 @@ function buildAdminClaudeContextPack({ state, instruction }) {
   return [
     '你是 Muse 工作台的 Admin，请根据下面的工作台上下文，为我生成一个派单计划。',
     '注意：你不能直接操作我的本地工作台，也不要声称已经派单或发布；我会把你的计划复制回工作台预览确认后再创建子任务。',
+    '我确认计划后，工作台会自动把每条子任务指令投递到对应账号的 Muse 窗口，你不需要联系账号 Muse，也不要让我转发。',
     '',
     '【我的指令】',
     userInstruction,

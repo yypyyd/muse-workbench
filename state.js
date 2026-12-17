@@ -54,6 +54,7 @@ function emptySettings() {
     // After a Cookie import creates an account, send its work handbook
     // (AGENTS.md brief) into the new Muse chat automatically.
     autoSendHandbook: true,
+    autoDeliverTasks: true,
   };
 }
 
@@ -210,6 +211,15 @@ function createDev() {
 }
 
 const GATEWAY_TASK_STATUSES = ['未发送', '发送中', '已回复', '需人工处理', '发送失败'];
+
+const TASK_DELIVERY_STATUSES = ['未投递', '投递中', '已投递', '投递失败'];
+function normalizeTaskDelivery(raw) {
+  return {
+    status: TASK_DELIVERY_STATUSES.includes(raw?.status) ? raw.status : '未投递',
+    at: String(raw?.at || ''),
+    error: String(raw?.error || '').slice(0, 500),
+  };
+}
 
 function normalizeTaskGateway(raw) {
   const status = GATEWAY_TASK_STATUSES.includes(raw?.status) ? raw.status : '未发送';
@@ -446,6 +456,7 @@ function migrateState(loaded, allocId, regenerateInstruction) {
       draftContent: String(raw?.draftContent || ''),
       source: String(raw?.source || 'manual'),
       gateway: normalizeTaskGateway(raw?.gateway),
+      delivery: normalizeTaskDelivery(raw?.delivery),
       instruction: '',
       createdAt: String(raw?.createdAt || new Date().toISOString()),
     };
