@@ -112,7 +112,8 @@ async function runUpdateCycle({ manual = false } = {}) {
   updateInFlight = true;
   try {
     const settings = await readDirectRunSettings();
-    const result = await updateChecker.check();
+    const token = heartbeatTokenStore ? await heartbeatTokenStore.getToken().catch(() => '') : '';
+    const result = await updateChecker.check(token);
     updateStatus = { ...result, checkedAt: new Date().toISOString() };
     sendUpdateStatus();
     if (result.state === 'update-available' && (settings.autoPull || manual)) {
@@ -164,7 +165,7 @@ function startUpdateLoop() {
     safeStorage,
     fileName: 'heartbeat-token.json',
   });
-  setTimeout(() => { runUpdateCycle().then(() => sendHeartbeatNow()); }, 15000);
+  setTimeout(() => { runUpdateCycle().then(() => sendHeartbeatNow()); }, 5000);
   updateTimer = setInterval(() => { runUpdateCycle(); }, CHECK_INTERVAL_MS);
   updateTimer.unref?.();
 }
