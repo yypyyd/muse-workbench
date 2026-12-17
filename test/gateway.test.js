@@ -186,8 +186,9 @@ async function main() {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gateway-store-'));
     const fakeSafeStorage = {
       isEncryptionAvailable: () => true,
-      encryptString: (value) => Buffer.from(`enc:${Buffer.from(value).toString('base64')}`),
-      decryptString: (buffer) => Buffer.from(buffer.toString().replace(/^enc:/, ''), 'base64').toString(),
+      isAsyncEncryptionAvailable: async () => true,
+      encryptStringAsync: async (value) => Buffer.from(`enc:${Buffer.from(value).toString('base64')}`),
+      decryptStringAsync: async (buffer) => Buffer.from(buffer.toString().replace(/^enc:/, ''), 'base64').toString(),
     };
     const store = createGatewayStore({ userDataDir: dir, safeStorage: fakeSafeStorage });
     const status = await store.saveSettings('admin', { baseUrl: 'http://127.0.0.1:18081/v1', model: 'muse', apiKey: 'gw-store-secret-999' });

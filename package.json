@@ -65,8 +65,8 @@
   },
   "description": "Windows desktop workbench: Admin AI console, optional unofficial gateway experiment, multiple top-level Muse accounts each with a single embedded isolated browser window",
   "devDependencies": {
-    "electron": "^35.0.0",
-    "electron-builder": "^26.0.0",
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
     "electronmon": "^2.0.4"
   },
   "license": "UNLICENSED",
@@ -85,7 +85,7 @@
     "test": "node test/state.test.js && node test/admin-ai.test.js && node test/dispatch-service.test.js && node test/gateway.test.js && node test/cookies.test.js && node test/update-checker.test.js",
     "icon": "node scripts/decode-icon.js"
   },
-  "version": "0.4.8",
+  "version": "0.4.9",
   "dependencies": {
     "electron-updater": "^6.8.11"
   }

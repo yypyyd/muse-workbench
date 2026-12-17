@@ -246,8 +246,9 @@ async function main() {
     try {
       const fakeSafeStorage = {
         isEncryptionAvailable: () => true,
-        encryptString: (text) => Buffer.from(`enc:${Buffer.from(text).toString('base64')}`),
-        decryptString: (buffer) => Buffer.from(buffer.toString().slice(4), 'base64').toString(),
+        isAsyncEncryptionAvailable: async () => true,
+        encryptStringAsync: async (text) => Buffer.from(`enc:${Buffer.from(text).toString('base64')}`),
+        decryptStringAsync: async (buffer) => Buffer.from(buffer.toString().slice(4), 'base64').toString(),
       };
       const store = createSecretStore({ userDataDir: dir, safeStorage: fakeSafeStorage });
       const fakeKey = 'sk-fake-plaintext-check-1234567890';

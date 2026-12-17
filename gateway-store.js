@@ -26,12 +26,30 @@ function createGatewayStore({ userDataDir, safeStorage }) {
   const settingsFile = path.join(userDataDir, 'gateway-settings.json');
   const memoryKeys = new Map(); // ownerKey -> { key, sessionOnly }
 
-  function encryptionAvailable() {
+  async function encryptionAvailable() {
     try {
-      return Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+      if (!safeStorage) return false;
+      if (typeof safeStorage.isAsyncEncryptionAvailable === 'function') {
+        return Boolean(await safeStorage.isAsyncEncryptionAvailable());
+      }
+      return Boolean(safeStorage.isEncryptionAvailable());
     } catch {
       return false;
     }
+  }
+
+  async function encryptText(text) {
+    if (typeof safeStorage.encryptStringAsync === 'function') {
+      return safeStorage.encryptStringAsync(text);
+    }
+    return safeStorage.encryptString(text);
+  }
+
+  async function decryptText(buffer) {
+    if (typeof safeStorage.decryptStringAsync === 'function') {
+      return safeStorage.decryptStringAsync(buffer);
+    }
+    return safeStorage.decryptString(buffer);
   }
 
   async function readFile() {
@@ -74,7 +92,7 @@ function createGatewayStore({ userDataDir, safeStorage }) {
           : memory?.key
             ? 'session'
             : 'none',
-      encryptionAvailable: encryptionAvailable(),
+      encryptionAvailable: await encryptionAvailable(),
     };
   }
 
@@ -83,9 +101,9 @@ function createGatewayStore({ userDataDir, safeStorage }) {
     const memory = memoryKeys.get(key);
     if (memory?.key) return memory.key;
     const stored = (await readFile())[key] || {};
-    if (!stored.encryptedKey || !encryptionAvailable()) return '';
+    if (!stored.encryptedKey || !(await encryptionAvailable())) return '';
     try {
-      const decrypted = safeStorage.decryptString(Buffer.from(stored.encryptedKey, 'base64'));
+      const decrypted = await decryptText(Buffer.from(stored.encryptedKey, 'base64'));
       memoryKeys.set(key, { key: decrypted, sessionOnly: false });
       return decrypted;
     } catch {
@@ -106,8 +124,8 @@ function createGatewayStore({ userDataDir, safeStorage }) {
       memoryKeys.delete(key);
     } else if (typeof apiKey === 'string' && apiKey.trim()) {
       const value = apiKey.trim();
-      if (encryptionAvailable()) {
-        next.encryptedKey = safeStorage.encryptString(value).toString('base64');
+      if (await encryptionAvailable()) {
+        next.encryptedKey = (await encryptText(value)).toString('base64');
         memoryKeys.set(key, { key: value, sessionOnly: false });
       } else {
         memoryKeys.set(key, { key: value, sessionOnly: true });

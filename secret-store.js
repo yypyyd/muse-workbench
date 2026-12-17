@@ -17,12 +17,30 @@ function createSecretStore({ userDataDir, safeStorage }) {
   let memoryKey = '';
   let memoryKeyIsSessionOnly = false;
 
-  function encryptionAvailable() {
+  async function encryptionAvailable() {
     try {
-      return Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+      if (!safeStorage) return false;
+      if (typeof safeStorage.isAsyncEncryptionAvailable === 'function') {
+        return Boolean(await safeStorage.isAsyncEncryptionAvailable());
+      }
+      return Boolean(safeStorage.isEncryptionAvailable());
     } catch {
       return false;
     }
+  }
+
+  async function encryptText(text) {
+    if (typeof safeStorage.encryptStringAsync === 'function') {
+      return safeStorage.encryptStringAsync(text);
+    }
+    return safeStorage.encryptString(text);
+  }
+
+  async function decryptText(buffer) {
+    if (typeof safeStorage.decryptStringAsync === 'function') {
+      return safeStorage.decryptStringAsync(buffer);
+    }
+    return safeStorage.decryptString(buffer);
   }
 
   async function readSettingsFile() {
@@ -57,7 +75,7 @@ function createSecretStore({ userDataDir, safeStorage }) {
           : memoryKey
             ? 'session'
             : 'none',
-      encryptionAvailable: encryptionAvailable(),
+      encryptionAvailable: await encryptionAvailable(),
     };
   }
 
@@ -66,9 +84,9 @@ function createSecretStore({ userDataDir, safeStorage }) {
     if (memoryKey) return memoryKey;
     const stored = await readSettingsFile();
     if (!stored.encryptedKey) return '';
-    if (!encryptionAvailable()) return '';
+    if (!(await encryptionAvailable())) return '';
     try {
-      memoryKey = safeStorage.decryptString(Buffer.from(stored.encryptedKey, 'base64'));
+      memoryKey = await decryptText(Buffer.from(stored.encryptedKey, 'base64'));
       memoryKeyIsSessionOnly = false;
       return memoryKey;
     } catch {
@@ -91,8 +109,8 @@ function createSecretStore({ userDataDir, safeStorage }) {
       memoryKeyIsSessionOnly = false;
     } else if (typeof apiKey === 'string' && apiKey.trim()) {
       const key = apiKey.trim();
-      if (encryptionAvailable()) {
-        next.encryptedKey = safeStorage.encryptString(key).toString('base64');
+      if (await encryptionAvailable()) {
+        next.encryptedKey = (await encryptText(key)).toString('base64');
         memoryKey = key;
         memoryKeyIsSessionOnly = false;
       } else {
@@ -120,12 +138,30 @@ function createTokenStore({ userDataDir, safeStorage, fileName }) {
   let memoryToken = '';
   let sessionOnly = false;
 
-  function encryptionAvailable() {
+  async function encryptionAvailable() {
     try {
-      return Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+      if (!safeStorage) return false;
+      if (typeof safeStorage.isAsyncEncryptionAvailable === 'function') {
+        return Boolean(await safeStorage.isAsyncEncryptionAvailable());
+      }
+      return Boolean(safeStorage.isEncryptionAvailable());
     } catch {
       return false;
     }
+  }
+
+  async function encryptText(text) {
+    if (typeof safeStorage.encryptStringAsync === 'function') {
+      return safeStorage.encryptStringAsync(text);
+    }
+    return safeStorage.encryptString(text);
+  }
+
+  async function decryptText(buffer) {
+    if (typeof safeStorage.decryptStringAsync === 'function') {
+      return safeStorage.decryptStringAsync(buffer);
+    }
+    return safeStorage.decryptString(buffer);
   }
 
   async function readFile() {
@@ -146,9 +182,9 @@ function createTokenStore({ userDataDir, safeStorage, fileName }) {
   async function getToken() {
     if (memoryToken) return memoryToken;
     const stored = await readFile();
-    if (!stored.encryptedToken || !encryptionAvailable()) return '';
+    if (!stored.encryptedToken || !(await encryptionAvailable())) return '';
     try {
-      memoryToken = safeStorage.decryptString(Buffer.from(stored.encryptedToken, 'base64'));
+      memoryToken = await decryptText(Buffer.from(stored.encryptedToken, 'base64'));
       sessionOnly = false;
       return memoryToken;
     } catch {
@@ -165,8 +201,8 @@ function createTokenStore({ userDataDir, safeStorage, fileName }) {
       await fs.rm(tokenFile, { force: true }).catch(() => {});
       return { hasToken: false, storage: 'none' };
     }
-    if (encryptionAvailable()) {
-      const encryptedToken = safeStorage.encryptString(token).toString('base64');
+    if (await encryptionAvailable()) {
+      const encryptedToken = (await encryptText(token)).toString('base64');
       await fs.mkdir(path.dirname(tokenFile), { recursive: true });
       const tmp = `${tokenFile}.tmp`;
       await fs.writeFile(tmp, JSON.stringify({ encryptedToken }, null, 2), 'utf8');
