@@ -37,6 +37,16 @@ contextBridge.exposeInMainWorld('workbench', {
   gatewaySidecarStop: (owner) => ipcRenderer.invoke('gateway:sidecar-stop', { owner }),
   gatewayGenerateScript: (payload) => ipcRenderer.invoke('gateway:generate-script', payload),
   gatewayOpenFolder: (owner) => ipcRenderer.invoke('gateway:open-folder', { owner }),
+  updateStatus: () => ipcRenderer.invoke('update:get-status'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateApply: () => ipcRenderer.invoke('update:apply'),
+  heartbeatStatus: () => ipcRenderer.invoke('heartbeat:status'),
+  heartbeatSetToken: (token) => ipcRenderer.invoke('heartbeat:set-token', { token }),
+  onUpdateStatus: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('update:status', listener);
+    return () => ipcRenderer.removeListener('update:status', listener);
+  },
   onBrowserState: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('browser:state', listener);

@@ -7,7 +7,8 @@ const crypto = require('node:crypto');
 const { parseCookieFile } = require('./cookies');
 const AdminAI = require('./admin-ai');
 const Gateway = require('./gateway');
-const { createSecretStore } = require('./secret-store');
+const { createSecretStore, createTokenStore } = require('./secret-store');
+const { createUpdateChecker, CHECK_INTERVAL_MS, shortSha } = require('./update-checker');
 const { createGatewayStore } = require('./gateway-store');
 const { createGatewayManager } = require('./gateway-manager');
 
@@ -48,9 +49,13 @@ async function readDirectRunSettings() {
   try {
     const raw = await fs.readFile(dataFilePath(), 'utf8');
     const settings = JSON.parse(raw)?.settings || {};
-    return { autoStart: settings.autoStart !== false, autoUpdate: settings.autoUpdate !== false };
+    return {
+      autoStart: settings.autoStart !== false,
+      autoUpdate: settings.autoUpdate !== false,
+      autoPull: settings.autoPull !== false,
+    };
   } catch {
-    return { autoStart: true, autoUpdate: true };
+    return { autoStart: true, autoUpdate: true, autoPull: true };
   }
 }
 
@@ -69,6 +74,116 @@ async function applyDirectRunSettings() {
     } catch { /* updater unavailable (e.g. no release feed yet); ignore */ }
   }
 }
+
+// ---- Source-run auto-update loop ----
+// Polls GitHub main; when a newer commit exists and the tree is clean it
+// fast-forwards, reinstalls deps if needed, reports a heartbeat (when a
+// token is configured) and restarts. Packaged builds keep using
+// electron-updater instead (no .git checkout present).
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const execFileAsync = promisify(execFile);
+
+let updateChecker = null;
+let heartbeatTokenStore = null;
+let updateStatus = { state: 'idle', localSha: '', remoteSha: '' };
+let updateTimer = null;
+let updateInFlight = false;
+
+function sendUpdateStatus() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('update:status', updateStatus);
+  }
+}
+
+async function sendHeartbeatNow() {
+  if (!updateChecker || !heartbeatTokenStore) return false;
+  const token = await heartbeatTokenStore.getToken().catch(() => '');
+  if (!token) return false;
+  return updateChecker.heartbeat(token).catch(() => false);
+}
+
+async function runUpdateCycle({ manual = false } = {}) {
+  if (!updateChecker || updateInFlight) return updateStatus;
+  updateInFlight = true;
+  try {
+    const settings = await readDirectRunSettings();
+    const result = await updateChecker.check();
+    updateStatus = { ...result, checkedAt: new Date().toISOString() };
+    sendUpdateStatus();
+    if (result.state === 'update-available' && (settings.autoPull || manual)) {
+      updateStatus = { ...updateStatus, state: 'updating' };
+      sendUpdateStatus();
+      const applied = await updateChecker.apply();
+      if (applied.ok) {
+        updateStatus = {
+          state: 'updated',
+          localSha: applied.after,
+          remoteSha: applied.after,
+          installed: applied.installed,
+          checkedAt: new Date().toISOString(),
+        };
+        sendUpdateStatus();
+        await sendHeartbeatNow();
+        if (!app.isPackaged && !SMOKE) {
+          // npm start runs: relaunch onto the new code. Under
+          // electronmon (npm run dev) the file watcher restarts us.
+          setTimeout(() => { app.relaunch(); app.exit(0); }, 1200);
+        }
+      } else {
+        updateStatus = { ...updateStatus, state: applied.reason || 'update-failed' };
+        sendUpdateStatus();
+      }
+    }
+    return updateStatus;
+  } catch {
+    updateStatus = { ...updateStatus, state: 'check-failed' };
+    sendUpdateStatus();
+    return updateStatus;
+  } finally {
+    updateInFlight = false;
+  }
+}
+
+function startUpdateLoop() {
+  if (SMOKE || app.isPackaged) return;
+  const appDir = __dirname;
+  updateChecker = createUpdateChecker({
+    appDir,
+    execFileFn: (cmd, args, opts) => execFileAsync(cmd, args, { timeout: 180000, maxBuffer: 4 * 1024 * 1024, ...opts }),
+    fetchFn: (...args) => fetch(...args),
+    version: app.getVersion(),
+    machine: require('node:os').hostname(),
+  });
+  heartbeatTokenStore = createTokenStore({
+    userDataDir: app.getPath('userData'),
+    safeStorage,
+    fileName: 'heartbeat-token.json',
+  });
+  setTimeout(() => { runUpdateCycle().then(() => sendHeartbeatNow()); }, 15000);
+  updateTimer = setInterval(() => { runUpdateCycle(); }, CHECK_INTERVAL_MS);
+  updateTimer.unref?.();
+}
+
+ipcMain.handle('update:get-status', () => updateStatus);
+ipcMain.handle('update:check', () => runUpdateCycle({ manual: true }));
+ipcMain.handle('update:apply', async () => {
+  const settings = await readDirectRunSettings();
+  if (!settings.autoPull) {
+    // Manual apply still respects the clean-tree rule inside apply().
+    return runUpdateCycle({ manual: true });
+  }
+  return runUpdateCycle({ manual: true });
+});
+ipcMain.handle('heartbeat:status', async () => ({
+  hasToken: heartbeatTokenStore ? await heartbeatTokenStore.hasToken().catch(() => false) : false,
+}));
+ipcMain.handle('heartbeat:set-token', async (_event, { token } = {}) => {
+  if (!heartbeatTokenStore) return { hasToken: false, storage: 'none' };
+  const result = await heartbeatTokenStore.saveToken(token);
+  if (result.hasToken) await sendHeartbeatNow();
+  return result;
+});
 
 /** Embedded browser views, keyed by 'admin' or `account:${accountId}` (one window per owner). */
 const views = new Map(); // key -> { view, partition, attached }
@@ -564,6 +679,11 @@ function createWindow() {
           `(() => { const w = window.open('about:blank'); const ok = Boolean(w); if (w) w.close(); return ok; })()`,
         );
         if (!probe.popupWindowOpened) throw new Error('popup window.open was denied');
+        // Auto-update loop API must be exposed to the renderer.
+        probe.updateApi = await mainWindow.webContents.executeJavaScript(
+          `Boolean(window.workbench?.updateStatus && window.workbench?.updateApply && window.workbench?.heartbeatSetToken && document.querySelector('#updatePill'))`,
+        );
+        if (!probe.updateApi) throw new Error('update API not exposed');
         // Multi-tab: add a tab, then close it, counts must round-trip.
         probe.tabs = await mainWindow.webContents.executeJavaScript(`(async () => {
           const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1187,6 +1307,7 @@ ipcMain.handle('gateway:open-folder', async (_event, { owner } = {}) => {
 app.whenReady().then(() => {
   createWindow();
   applyDirectRunSettings().catch(() => {});
+  startUpdateLoop();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
