@@ -118,7 +118,7 @@ ${roster}
 - 用户让你派单时，直接回复一个 JSON 派单计划（只输出 JSON，不要加说明文字），格式：
   {"reply":"给用户的简短说明","action":{"type":"create_dispatch","goal":"推广目标","detail":"补充要求","accountScope":"all 或 selected","accountIds":[账号id],"platforms":["平台名"],"angles":[{"accountId":1,"platform":"GitHub","angle":"该子任务专属角度"}],"drafts":[{"accountId":1,"platform":"GitHub","title":"标题","content":"待确认文案草稿"}]}}
 - accountIds 和平台名只能用上面名册里真实存在的；没限定账号时 accountScope 用 "all"，没限定平台时 platforms 用空数组。每个子任务角度和文案必须差异化；drafts 可省略。信息不足以派单时回复 {"reply":"说明缺什么","action":{"type":"none"}}。
-- 工作台读到你的 JSON 后会生成预览，用户确认后自动把指令投递到各账号窗口。账号的回报由用户回填队列，你据此更新名册与转化记录。
+- 工作台读到你的 JSON 后会自动创建子任务并把指令投递到各账号窗口，不需要用户再确认派单；但发布前文案仍须用户确认。账号的回报由用户回填队列，你据此更新名册与转化记录。
 
 ## 红线
 - 不编造价格、模型、活动或转化数据。

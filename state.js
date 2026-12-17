@@ -55,6 +55,7 @@ function emptySettings() {
     // (AGENTS.md brief) into the new Muse chat automatically.
     autoSendHandbook: true,
     autoDeliverTasks: true,
+    autoConfirmDispatch: true,
   };
 }
 

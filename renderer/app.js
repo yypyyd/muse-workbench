@@ -1562,7 +1562,8 @@ function renderSettingsPanel() {
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoPullInput" ${state.settings.autoPull !== false ? 'checked' : ''}> 源码运行自动拉取 GitHub 更新</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoSendHandbookInput" ${state.settings.autoSendHandbook !== false ? 'checked' : ''}> 导入 Cookie 后自动发送工作手册</label></div>
-        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoDeliverTasksInput" ${state.settings.autoDeliverTasks !== false ? 'checked' : ''}> 派单确认后自动投递指令到账号窗口</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoDeliverTasksInput" ${state.settings.autoDeliverTasks !== false ? 'checked' : ''}> 派单后自动投递指令到账号窗口</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoConfirmDispatchInput" ${state.settings.autoConfirmDispatch !== false ? 'checked' : ''}> 派单免确认（读到 Admin 计划直接创建并投递）</label></div>
       </div>
       <div class="form-grid" style="margin-top:8px">
         <div class="field"><label title="仅限本仓库 Contents 读写权限的细粒度令牌；加密保存在本机">更新心跳令牌</label><input id="heartbeatTokenInput" type="password" autocomplete="off" placeholder="粘贴令牌后点保存；留空保存则清除"></div>
@@ -1639,6 +1640,7 @@ function renderSettingsPanel() {
     state.settings.autoPull = $('#autoPullInput').checked;
     state.settings.autoSendHandbook = $('#autoSendHandbookInput').checked;
     state.settings.autoDeliverTasks = $('#autoDeliverTasksInput').checked;
+    state.settings.autoConfirmDispatch = $('#autoConfirmDispatchInput').checked;
     scheduleSave();
     toast('直接运行设置已保存');
   });
@@ -1983,6 +1985,7 @@ function renderAdminAiPanel() {
   });
 
 
+  startAdminReplyWatch();
   const bridgeStatus = (text) => {
     const el = $('#adminBridgeStatus');
     if (el) el.textContent = text;
@@ -1998,8 +2001,13 @@ function renderAdminAiPanel() {
     }
     if (result.reply) appendAdminChat('assistant', `Admin Muse：${result.reply}`);
     pendingPlan = { plan: result.plan, warnings: result.warnings || [], source: 'admin-claude' };
-    renderAdminAiPanel();
-    toast('已生成派单预览，请确认');
+    if (state.settings.autoConfirmDispatch !== false) {
+      toast('已读到派单计划，自动创建并投递');
+      confirmPendingPlan();
+    } else {
+      renderAdminAiPanel();
+      toast('已生成派单预览，请确认');
+    }
     return true;
   };
   $('#readAdminClaudeBtn').addEventListener('click', async () => {
@@ -2293,6 +2301,40 @@ async function deliverTasks(taskIds) {
   }
   toast(`投递完成：成功 ${ok} 条${fail ? `，失败 ${fail} 条（队列里可重试）` : ''}`);
   openDrawer('queue');
+}
+
+// --- Admin reply watcher: notice new dispatch JSON in the Admin chat -------
+
+let adminReplyWatchTimer = null;
+let lastAdminJsonSeen = null;
+
+function startAdminReplyWatch() {
+  if (adminReplyWatchTimer) return;
+  lastAdminJsonSeen = null;
+  adminReplyWatchTimer = setInterval(async () => {
+    if (drawerPanel !== 'adminAi') {
+      clearInterval(adminReplyWatchTimer);
+      adminReplyWatchTimer = null;
+      return;
+    }
+    if (aiBusy || taskDelivering) return;
+    const result = await api.readChatJson({ key: ADMIN_VIEW_KEY, tabId: activeTab(ADMIN_VIEW_KEY)?.id || '' }).catch(() => null);
+    const json = result?.found ? result.json : '';
+    if (lastAdminJsonSeen === null) { lastAdminJsonSeen = json; return; }
+    if (!json || json === lastAdminJsonSeen) return;
+    const parsed = AI.parseAdminClaudeReply(json, state.accounts);
+    if (!parsed.plan) return; // still streaming or invalid; wait for a valid plan
+    lastAdminJsonSeen = json;
+    if (parsed.reply) appendAdminChat('assistant', `Admin Muse：${parsed.reply}`);
+    pendingPlan = { plan: parsed.plan, warnings: parsed.warnings || [], source: 'admin-claude' };
+    if (state.settings.autoConfirmDispatch !== false) {
+      toast('Admin 已给出派单计划，自动创建并投递');
+      confirmPendingPlan();
+    } else {
+      renderAdminAiPanel();
+      toast('已生成派单预览，请确认');
+    }
+  }, 8000);
 }
 
 // --- Unofficial gateway-protocol route (experimental, opt-in) --------------
