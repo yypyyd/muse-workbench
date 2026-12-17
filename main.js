@@ -894,9 +894,9 @@ function createWindow() {
           throw new Error(`delivery probe failed: ${JSON.stringify(probe.delivery)}`);
         }
         // Chat-JSON extraction probe: plan JSON is recovered from noisy text.
-        const sampleText = 'sidebar {not json} user: 派单 assistant: {"reply":"好","action":{"type":"create_dispatch","goal":"g","accountIds":[1]}} trailing {x}';
+        const sampleText = 'sidebar {not json} user: 派单 assistant: {"reply":"旧计划，内容比较长比较长比较长","action":{"type":"create_dispatch","goal":"old","accountIds":[1]}} user: 再派 assistant: {"reply":"新","action":{"type":"create_dispatch","goal":"new","accountIds":[1]}} trailing {x}';
         const extracted = extractPlanJsonFromText(sampleText);
-        probe.chatJson = { found: extracted.includes('create_dispatch'), length: extracted.length };
+        probe.chatJson = { found: extracted.includes('"goal":"new"'), length: extracted.length };
         if (!probe.chatJson.found) throw new Error('chat json extraction probe failed');
         closeView('smoke:smoke');
         const ses = session.fromPartition('persist:muse-smoke-test');
@@ -1315,7 +1315,8 @@ function extractPlanJsonFromText(text) {
     }
     if (end === -1) break;
     const candidate = source.slice(idx, end + 1);
-    if (candidate.includes('"action"') && candidate.length > best.length) best = candidate;
+    // The newest plan wins: chat pages accumulate older plans above.
+    if (candidate.includes('"action"')) best = candidate;
     idx = source.indexOf('{', end + 1);
   }
   return best;

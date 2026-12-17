@@ -2017,6 +2017,8 @@ function renderAdminAiPanel() {
       return;
     }
     bridgeStatus('');
+    state.settings.lastAdminPlanHash = adminPlanHash(result.json);
+    scheduleSave();
     applyAdminClaudeJson(result.json);
   });
   $('#sendToAdminClaudeBtn').addEventListener('click', async () => {
@@ -2305,20 +2307,27 @@ async function deliverTasks(taskIds) {
 // --- Admin reply watcher: notice new dispatch JSON in the Admin chat -------
 
 let adminReplyWatchTimer = null;
-let lastAdminJsonSeen = null;
+
+function adminPlanHash(json) {
+  let hash = 5381;
+  const text = String(json || '');
+  for (let i = 0; i < text.length; i += 1) hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
+  return `h${hash.toString(36)}-${text.length}`;
+}
 
 function startAdminReplyWatch() {
   if (adminReplyWatchTimer) return;
-  lastAdminJsonSeen = null;
   adminReplyWatchTimer = setInterval(async () => {
     if (aiBusy || taskDelivering || handbookSending) return;
     const result = await api.readChatJson({ key: ADMIN_VIEW_KEY, tabId: activeTab(ADMIN_VIEW_KEY)?.id || '' }).catch(() => null);
     const json = result?.found ? result.json : '';
-    if (lastAdminJsonSeen === null) { lastAdminJsonSeen = json; return; }
-    if (!json || json === lastAdminJsonSeen) return;
+    if (!json) return;
+    const hash = adminPlanHash(json);
+    if (hash === state.settings.lastAdminPlanHash) return;
     const parsed = AI.parseAdminClaudeReply(json, state.accounts);
     if (!parsed.plan) return; // still streaming or invalid; wait for a valid plan
-    lastAdminJsonSeen = json;
+    state.settings.lastAdminPlanHash = hash;
+    scheduleSave();
     if (parsed.reply) appendAdminChat('assistant', `Admin Muse：${parsed.reply}`);
     pendingPlan = { plan: parsed.plan, warnings: parsed.warnings || [], source: 'admin-claude' };
     if (state.settings.autoConfirmDispatch !== false) {

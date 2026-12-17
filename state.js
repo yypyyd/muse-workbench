@@ -56,6 +56,7 @@ function emptySettings() {
     autoSendHandbook: true,
     autoDeliverTasks: true,
     autoConfirmDispatch: true,
+    lastAdminPlanHash: '',
   };
 }
 
