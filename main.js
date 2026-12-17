@@ -25,6 +25,51 @@ if (SMOKE) {
 }
 let mainWindow = null;
 
+// Single instance: launching the app again focuses the existing window
+// instead of opening a second workbench.
+if (!SMOKE) {
+  const gotSingleInstanceLock = app.requestSingleInstanceLock();
+  if (!gotSingleInstanceLock) {
+    app.quit();
+  } else {
+    app.on('second-instance', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    });
+  }
+}
+
+// Direct-run settings live in workbench-data.json (settings.autoStart /
+// settings.autoUpdate, both default true). They only take effect in the
+// packaged app: dev runs must not register login items or self-update.
+async function readDirectRunSettings() {
+  try {
+    const raw = await fs.readFile(dataFilePath(), 'utf8');
+    const settings = JSON.parse(raw)?.settings || {};
+    return { autoStart: settings.autoStart !== false, autoUpdate: settings.autoUpdate !== false };
+  } catch {
+    return { autoStart: true, autoUpdate: true };
+  }
+}
+
+async function applyDirectRunSettings() {
+  if (SMOKE || !app.isPackaged) return;
+  const settings = await readDirectRunSettings();
+  try {
+    app.setLoginItemSettings({ openAtLogin: settings.autoStart, openAsHidden: false });
+  } catch { /* login item unsupported on this platform; ignore */ }
+  if (settings.autoUpdate) {
+    try {
+      const { autoUpdater } = require('electron-updater');
+      autoUpdater.autoDownload = true;
+      autoUpdater.autoInstallOnAppQuit = true;
+      autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+    } catch { /* updater unavailable (e.g. no release feed yet); ignore */ }
+  }
+}
+
 /** Embedded browser views, keyed by 'admin' or `account:${accountId}` (one window per owner). */
 const views = new Map(); // key -> { view, partition, attached }
 let layout = null; // { bounds, slots: [slot|null], activeKey }
@@ -87,11 +132,24 @@ function isHttpUrl(value) {
   }
 }
 
+// A WebContentsView whose webContents has been closed (account switch,
+// OAuth popup teardown, renderer crash) can report webContents as
+// undefined; reading .isDestroyed() on it throws and surfaces as a raw
+// IPC error in the UI. Always go through this guard.
+function liveWebContents(entry) {
+  try {
+    const wc = entry && entry.view ? entry.view.webContents : null;
+    return wc && !wc.isDestroyed() ? wc : null;
+  } catch {
+    return null;
+  }
+}
+
 function sendBrowserState(key) {
   const entry = views.get(key);
   if (!entry || !mainWindow || mainWindow.isDestroyed()) return;
-  const wc = entry.view.webContents;
-  if (wc.isDestroyed()) return;
+  const wc = liveWebContents(entry);
+  if (!wc) return;
   mainWindow.webContents.send('browser:state', {
     key,
     url: wc.getURL(),
@@ -127,10 +185,54 @@ function configureSession(partition) {
   return ses;
 }
 
+// OAuth/connect flows (e.g. Muse's GitHub connector) call window.open and
+// treat a null return as "popup blocked". Denying the popup and loading the
+// URL in the same view therefore breaks those flows, so http/https popups
+// open as real child windows that share this account's session partition
+// (same cookies/login state, still no preload or Node access).
+function attachWindowOpenHandler(wc, partition) {
+  wc.setWindowOpenHandler(({ url }) => {
+    if (isHttpUrl(url) || url === 'about:blank') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1100,
+          height: 800,
+          autoHideMenuBar: true,
+          backgroundColor: '#0f141b',
+          webPreferences: {
+            partition,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            backgroundThrottling: false,
+          },
+        },
+      };
+    }
+    if (/^(mailto|tel):/i.test(url)) {
+      shell.openExternal(url).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+  wc.on('did-create-window', (child) => {
+    configureSession(partition);
+    attachWindowOpenHandler(child.webContents, partition);
+    child.webContents.on('will-navigate', (event, url) => {
+      if (!isHttpUrl(url) && url !== 'about:blank') event.preventDefault();
+    });
+  });
+}
+
 function ensureView(key, partition, initialUrl) {
   const existing = views.get(key);
-  if (existing && !existing.view.webContents.isDestroyed()) return existing;
-  if (existing) views.delete(key);
+  if (existing && liveWebContents(existing)) return existing;
+  if (existing) {
+    // Stale entry (webContents gone): drop it and build a fresh view
+    // instead of throwing on the dead reference.
+    views.delete(key);
+    detach(existing);
+  }
 
   configureSession(partition);
   const view = new WebContentsView({
@@ -150,15 +252,7 @@ function ensureView(key, partition, initialUrl) {
   views.set(key, entry);
 
   const wc = view.webContents;
-  wc.setWindowOpenHandler(({ url }) => {
-    if (isHttpUrl(url)) {
-      // Keep logins/popups inside this Muse's own partition view.
-      wc.loadURL(url).catch(() => {});
-    } else if (/^(mailto|tel):/i.test(url)) {
-      shell.openExternal(url).catch(() => {});
-    }
-    return { action: 'deny' };
-  });
+  attachWindowOpenHandler(wc, partition);
   wc.on('will-navigate', (event, url) => {
     if (!isHttpUrl(url) && url !== 'about:blank') event.preventDefault();
   });
@@ -172,6 +266,26 @@ function ensureView(key, partition, initialUrl) {
   ]) {
     wc.on(eventName, () => sendBrowserState(key));
   }
+  wc.on('did-navigate', (_event, navigatedUrl) => {
+    // OAuth callbacks land on muse.ai/hatch?oauth_status=ok and expect a
+    // popup opener to close them; in the embedded view that page stays
+    // blank. Send the view back to the Muse home so the user lands on a
+    // working page instead of a black screen.
+    let isOauthLanding = false;
+    try {
+      const parsed = new URL(navigatedUrl);
+      isOauthLanding = parsed.hostname === 'muse.ai'
+        && parsed.pathname === '/hatch'
+        && parsed.searchParams.get('oauth_status') === 'ok';
+    } catch { /* not a URL we care about */ }
+    if (!isOauthLanding) return;
+    setTimeout(() => {
+      const live = liveWebContents(entry);
+      if (live && live.getURL() === navigatedUrl) {
+        live.loadURL('https://muse.ai/').catch(() => {});
+      }
+    }, 800);
+  });
   const reportLoadError = (errorCode, errorDescription, rawUrl) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     let host = '';
@@ -253,7 +367,8 @@ function closeView(key) {
   if (!entry) return false;
   detach(entry);
   views.delete(key);
-  if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+  const wc = liveWebContents(entry);
+  if (wc) wc.close();
   return true;
 }
 
@@ -405,6 +520,12 @@ function createWindow() {
         entry.attached = true;
         entry.view.setBounds({ x: 320, y: 160, width: 640, height: 420 });
         await new Promise((resolve) => setTimeout(resolve, 600));
+        // OAuth/connect flows need a real popup window: window.open must
+        // return a window, not null ("popup blocked").
+        probe.popupWindowOpened = await entry.view.webContents.executeJavaScript(
+          `(() => { const w = window.open('about:blank'); const ok = Boolean(w); if (w) w.close(); return ok; })()`,
+        );
+        if (!probe.popupWindowOpened) throw new Error('popup window.open was denied');
         closeView('smoke:smoke');
         const ses = session.fromPartition('persist:muse-smoke-test');
         await ses.clearStorageData();
@@ -480,19 +601,27 @@ ipcMain.handle('browser:hide', () => {
   return { ok: true };
 });
 
-ipcMain.handle('browser:navigate', (_event, { key, partition, url } = {}) => {
-  if (!key || !partition) throw new Error('Missing browser key or partition');
-  if (!isHttpUrl(url)) throw new Error('Only http/https URLs can be opened in the embedded browser');
-  const entry = ensureView(key, partition, url);
-  entry.view.webContents.loadURL(url).catch(() => {});
-  applyLayout();
-  return { ok: true };
+ipcMain.handle('browser:navigate', async (_event, { key, partition, url } = {}) => {
+  if (!key || !partition) return { ok: false, reason: 'missing-key-or-partition' };
+  if (!isHttpUrl(url)) return { ok: false, reason: 'unsupported-url' };
+  try {
+    const entry = ensureView(key, partition, url);
+    const wc = liveWebContents(entry);
+    if (!wc) return { ok: false, reason: 'view-unavailable' };
+    await wc.loadURL(url).catch(() => {});
+    applyLayout();
+    return { ok: true };
+  } catch {
+    // Never surface a raw main-process TypeError as an IPC rejection;
+    // the renderer turns ok:false into a friendly retry hint.
+    return { ok: false, reason: 'navigate-failed' };
+  }
 });
 
 ipcMain.handle('browser:action', async (_event, { key, action } = {}) => {
   const entry = views.get(key);
-  if (!entry) return { ok: false, reason: 'view-not-open' };
-  const wc = entry.view.webContents;
+  const wc = liveWebContents(entry);
+  if (!wc) return { ok: false, reason: 'view-not-open' };
   if (action === 'back') {
     if (wc.navigationHistory) wc.navigationHistory.goBack();
     else if (wc.canGoBack()) wc.goBack();
@@ -1001,6 +1130,7 @@ ipcMain.handle('gateway:open-folder', async (_event, { owner } = {}) => {
 
 app.whenReady().then(() => {
   createWindow();
+  applyDirectRunSettings().catch(() => {});
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
