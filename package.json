@@ -3,6 +3,13 @@
   "build": {
     "appId": "ai.muse.desktop-workbench",
     "asar": true,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "yypyyd",
+        "repo": "muse-workbench"
+      }
+    ],
     "directories": {
       "output": "dist"
     },
@@ -59,20 +66,27 @@
   "description": "Windows desktop workbench: Admin AI console, optional unofficial gateway experiment, multiple top-level Muse accounts each with a single embedded isolated browser window",
   "devDependencies": {
     "electron": "^35.0.0",
-    "electron-builder": "^26.0.0"
+    "electron-builder": "^26.0.0",
+    "electronmon": "^2.0.4"
   },
   "license": "UNLICENSED",
   "main": "main.js",
   "name": "muse-desktop-workbench",
   "private": true,
   "scripts": {
-    "check": "node --check main.js && node --check preload.js && node --check cookies.js && node --check state.js && node --check admin-ai.js && node --check secret-store.js && node --check dispatch-service.js && node --check gateway.js && node --check gateway-store.js && node --check gateway-manager.js && node --check renderer/app.js && node --check test/state.test.js && node --check test/admin-ai.test.js && node --check test/dispatch-service.test.js && node --check test/gateway.test.js && node --check test/cookies.test.js && node --check preview/verify-preview.js",
-    "dist:win": "electron-builder --win nsis zip --x64",
-    "dist:win:nsis": "electron-builder --win nsis --x64",
-    "dist:win:zip": "electron-builder --win zip --x64",
+    "check": "node --check main.js && node --check preload.js && node --check cookies.js && node --check state.js && node --check admin-ai.js && node --check secret-store.js && node --check dispatch-service.js && node --check gateway.js && node --check gateway-store.js && node --check gateway-manager.js && node --check renderer/app.js && node --check test/state.test.js && node --check test/admin-ai.test.js && node --check test/dispatch-service.test.js && node --check test/gateway.test.js && node --check test/cookies.test.js && node --check preview/verify-preview.js && node --check scripts/decode-icon.js",
+    "dist:win": "node scripts/decode-icon.js && electron-builder --win nsis zip --x64",
+    "dist:win:nsis": "node scripts/decode-icon.js && electron-builder --win nsis --x64",
+    "dist:win:zip": "node scripts/decode-icon.js && electron-builder --win zip --x64",
+    "dev": "electronmon .",
+    "preview": "node preview/build-preview.js",
     "smoke": "MUSE_WORKBENCH_SMOKE=1 electron --no-sandbox .",
     "start": "electron .",
-    "test": "node test/state.test.js && node test/admin-ai.test.js && node test/dispatch-service.test.js && node test/gateway.test.js && node test/cookies.test.js"
+    "test": "node test/state.test.js && node test/admin-ai.test.js && node test/dispatch-service.test.js && node test/gateway.test.js && node test/cookies.test.js",
+    "icon": "node scripts/decode-icon.js"
   },
-  "version": "0.4.2"
+  "version": "0.4.4",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
 }
