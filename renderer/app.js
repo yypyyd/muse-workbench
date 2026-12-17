@@ -2511,7 +2511,7 @@ function bindEvents() {
     } else if (String(status.heartbeat || '').startsWith('failed')) {
       updatePill.hidden = false;
       updatePill.disabled = false;
-      updatePill.textContent = '心跳发送失败，点击重试';
+      updatePill.textContent = `心跳发送失败（${String(status.heartbeat).slice('failed:'.length)}），点击重试`;
     } else {
       updatePill.hidden = true;
     }

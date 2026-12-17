@@ -141,12 +141,20 @@ async function sendHeartbeat({ fetchFn, token, heartbeat, mainSha }) {
       existingSha = String(data?.sha || '');
     }
     const content = Buffer.from(`${JSON.stringify(heartbeat, null, 2)}\n`, 'utf8').toString('base64');
-    const put = await githubApi(fetchFn, token, 'PUT', `/contents/${HEARTBEAT_PATH}`, {
+    const putBody = (sha) => ({
       message: `heartbeat: ${shortSha(heartbeat.sha)} v${heartbeat.version}`,
       content,
       branch: HEARTBEAT_BRANCH,
-      ...(existingSha ? { sha: existingSha } : {}),
+      ...(sha ? { sha } : {}),
     });
+    let put = await githubApi(fetchFn, token, 'PUT', `/contents/${HEARTBEAT_PATH}`, putBody(existingSha));
+    if (!put.ok && (put.status === 409 || put.status === 422)) {
+      // Someone (or an overlapping cycle) wrote first: refresh the blob
+      // sha and retry once instead of failing until the next cycle.
+      const fresh = await githubApi(fetchFn, token, 'GET', `/contents/${HEARTBEAT_PATH}?ref=${HEARTBEAT_BRANCH}`);
+      const freshSha = fresh.ok ? String((await fresh.json())?.sha || '') : '';
+      put = await githubApi(fetchFn, token, 'PUT', `/contents/${HEARTBEAT_PATH}`, putBody(freshSha));
+    }
     return put.ok ? { ok: true, reason: '' } : { ok: false, reason: `put-${put.status}` };
   } catch {
     return { ok: false, reason: 'network' };
