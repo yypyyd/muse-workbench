@@ -1349,7 +1349,7 @@ function renderSettingsPanel() {
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoPullInput" ${state.settings.autoPull !== false ? 'checked' : ''}> 源码运行自动拉取 GitHub 更新</label></div>
       </div>
-      <p class="muted small-text" style="margin-top:10px">源码运行时每 5 分钟检查 GitHub，有新版本且本地无未提交改动时自动拉取、装依赖并重启。更新心跳：配置一个仅限本仓库 Contents 写权限的细粒度令牌后，每次更新成功会写入心跳文件，维护者据此确认本地已更新。令牌加密保存在本机，不进状态文件。</p>
+      <p class="muted small-text" style="margin-top:10px">源码运行时每分钟检查 GitHub，有新版本且本地无未提交改动时自动拉取、装依赖并重启。更新心跳：配置一个仅限本仓库 Contents 写权限的细粒度令牌后，每次更新成功会写入心跳文件，维护者据此确认本地已更新。令牌加密保存在本机，不进状态文件。</p>
       <div class="form-grid" style="margin-top:8px">
         <div class="field"><label>更新心跳令牌（GitHub 细粒度令牌）</label><input id="heartbeatTokenInput" type="password" autocomplete="off" placeholder="粘贴令牌后点保存；留空保存则清除"></div>
       </div>
