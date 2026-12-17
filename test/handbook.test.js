@@ -28,7 +28,8 @@ const account = {
 const accountBook = Handbook.buildAccountHandbook({ account, settings });
 assert.ok(accountBook.includes('# Muse 账号 1 工作手册'));
 assert.ok(accountBook.includes('示例中转站'));
-assert.ok(accountBook.includes('muse1@example.com'));
+assert.ok(accountBook.includes('用你自己能用的邮箱和方式完成'));
+assert.ok(accountBook.includes('不需要向用户索要邮箱'));
 assert.ok(accountBook.includes('Reddit（状态：可发布，账号名：dev-one）'));
 assert.ok(accountBook.includes('不要自动发布'));
 assert.ok(accountBook.includes('不要绕过验证'));
