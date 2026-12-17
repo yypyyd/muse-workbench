@@ -86,13 +86,17 @@ const execFileAsync = promisify(execFile);
 
 let updateChecker = null;
 let heartbeatTokenStore = null;
-let updateStatus = { state: 'idle', localSha: '', remoteSha: '' };
+let updateStatus = { state: 'idle', localSha: '', remoteSha: '', version: '' };
+
+function withVersion(status) {
+  return { ...status, version: app.getVersion() };
+}
 let updateTimer = null;
 let updateInFlight = false;
 
 function sendUpdateStatus() {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('update:status', updateStatus);
+    mainWindow.webContents.send('update:status', withVersion(updateStatus));
   }
 }
 
@@ -104,7 +108,7 @@ async function sendHeartbeatNow() {
 }
 
 async function runUpdateCycle({ manual = false } = {}) {
-  if (!updateChecker || updateInFlight) return updateStatus;
+  if (!updateChecker || updateInFlight) return withVersion(updateStatus);
   updateInFlight = true;
   try {
     const settings = await readDirectRunSettings();
@@ -135,11 +139,11 @@ async function runUpdateCycle({ manual = false } = {}) {
         sendUpdateStatus();
       }
     }
-    return updateStatus;
+    return withVersion(updateStatus);
   } catch {
     updateStatus = { ...updateStatus, state: 'check-failed' };
     sendUpdateStatus();
-    return updateStatus;
+    return withVersion(updateStatus);
   } finally {
     updateInFlight = false;
   }
@@ -165,7 +169,7 @@ function startUpdateLoop() {
   updateTimer.unref?.();
 }
 
-ipcMain.handle('update:get-status', () => updateStatus);
+ipcMain.handle('update:get-status', () => withVersion(updateStatus));
 ipcMain.handle('update:check', () => runUpdateCycle({ manual: true }));
 ipcMain.handle('update:apply', async () => {
   const settings = await readDirectRunSettings();
