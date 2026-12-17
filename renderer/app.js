@@ -532,11 +532,15 @@ async function openInCurrentView(url) {
   scheduleSave();
   syncBrowserLayout();
   try {
-    await api.navigateBrowser({ key, partition, url: normalized });
+    const result = await api.navigateBrowser({ key, partition, url: normalized });
+    if (result && result.ok === false) {
+      toast('页面暂时打不开，可再点一次「打开」或用「清缓存重载」');
+      return;
+    }
     els.addressInput.value = normalized;
     setStatus(`正在${activeLabel()}的嵌入浏览器中打开 ${normalized}`);
-  } catch (error) {
-    toast(error.message || '打开失败');
+  } catch {
+    toast('页面暂时打不开，可再点一次「打开」或用「清缓存重载」');
   }
 }
 
@@ -1046,6 +1050,7 @@ function renderLibraryPanel() {
     </div>`;
   $('#saveLibraryBtn').addEventListener('click', () => {
     state.settings = {
+      ...state.settings,
       stationName: $('#setStationName').value.trim(),
       stationUrl: $('#setStationUrl').value.trim(),
       domain: $('#setDomain').value.trim().replace(/^@/, ''),
@@ -1146,6 +1151,17 @@ function renderSettingsPanel() {
         <button class="btn danger-outline" id="adminClearLoginBtn">清除 Admin 登录状态</button>
       </div>
     </div>
+    <div class="panel-section">
+      <h3>直接运行</h3>
+      <p class="muted small-text">打开电脑就自动打开工作台，新版本自动下载并在退出时安装，不用每次手动启动和下载。只在打包版生效，下次启动时应用。</p>
+      <div class="form-grid" style="margin-top:12px">
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoStartInput" ${state.settings.autoStart !== false ? 'checked' : ''}> 开机自动启动工作台</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="saveDirectRunBtn">保存直接运行设置</button>
+      </div>
+    </div>
     ${account ? `
     <div class="panel-section">
       <h3>当前顶层账号：${escapeHtml(account.name)}</h3>
@@ -1205,6 +1221,12 @@ function renderSettingsPanel() {
     scheduleSave();
     renderAll();
     toast('Admin 已保存');
+  });
+  $('#saveDirectRunBtn').addEventListener('click', () => {
+    state.settings.autoStart = $('#autoStartInput').checked;
+    state.settings.autoUpdate = $('#autoUpdateInput').checked;
+    scheduleSave();
+    toast('直接运行设置已保存，下次启动时生效');
   });
   $('#adminOpenLoginBtn').addEventListener('click', () => {
     selection = 'admin';
