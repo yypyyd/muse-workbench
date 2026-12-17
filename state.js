@@ -43,6 +43,11 @@ function emptySettings() {
     priceAdvantage: '',
     campaign: '',
     notes: '',
+    // Direct-run defaults: the packaged app starts with Windows and
+    // checks GitHub Releases for updates, so a new version arrives
+    // without a manual download. Both can be turned off in 账号设置.
+    autoStart: true,
+    autoUpdate: true,
   };
 }
 
