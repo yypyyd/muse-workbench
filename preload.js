@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld('workbench', {
   hideBrowser: () => ipcRenderer.invoke('browser:hide'),
   navigateBrowser: (payload) => ipcRenderer.invoke('browser:navigate', payload),
   browserAction: (payload) => ipcRenderer.invoke('browser:action', payload),
-  closeBrowser: (key) => ipcRenderer.invoke('browser:close', { key }),
+  closeBrowser: (key, tabId) => ipcRenderer.invoke('browser:close', { key, tabId }),
   clearPartition: (partition) => ipcRenderer.invoke('browser:clear-partition', { partition }),
   openExternal: (url) => ipcRenderer.invoke('browser:open-external', { url }),
   previewCookieImport: (payload) => ipcRenderer.invoke('cookies:preview-import', payload),
@@ -41,6 +41,11 @@ contextBridge.exposeInMainWorld('workbench', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('browser:state', listener);
     return () => ipcRenderer.removeListener('browser:state', listener);
+  },
+  onBrowserShortcut: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('browser:shortcut', listener);
+    return () => ipcRenderer.removeListener('browser:shortcut', listener);
   },
   onBrowserLoadError: (callback) => {
     const listener = (_event, payload) => callback(payload);
