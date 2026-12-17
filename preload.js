@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('workbench', {
   navigateBrowser: (payload) => ipcRenderer.invoke('browser:navigate', payload),
   browserAction: (payload) => ipcRenderer.invoke('browser:action', payload),
   sendChatMessage: (payload) => ipcRenderer.invoke('browser:send-chat', payload),
+  attachChatFile: (payload) => ipcRenderer.invoke('browser:attach-file', payload),
   fetchHandbookSource: (payload) => ipcRenderer.invoke('handbook:fetch-source', payload),
   closeBrowser: (key, tabId) => ipcRenderer.invoke('browser:close', { key, tabId }),
   clearPartition: (partition) => ipcRenderer.invoke('browser:clear-partition', { partition }),

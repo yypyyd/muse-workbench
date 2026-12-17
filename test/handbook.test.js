@@ -79,6 +79,20 @@ assert.ok(wrapped.includes('原样保存为你的 AGENTS.md'));
 assert.ok(wrapped.includes('覆盖现有文件'));
 assert.ok(wrapped.includes(accountBook));
 
+// Upload prompt references the attached file but never embeds its body.
+const uploadPrompt = Handbook.wrapForUpload({
+  ownerName: account.name,
+  fileName: 'AGENTS_1_abcd1234.md',
+  version: 'abcd1234',
+});
+assert.ok(uploadPrompt.startsWith('工作手册 · Muse 账号 1 · vabcd1234'));
+assert.ok(uploadPrompt.includes('AGENTS_1_abcd1234.md'));
+assert.ok(uploadPrompt.includes('不要读取'));
+assert.ok(uploadPrompt.includes('~/AGENTS.md'));
+assert.ok(uploadPrompt.includes('~/workspace/user/files/'));
+assert.ok(!uploadPrompt.includes(accountBook));
+assert.ok(!uploadPrompt.includes('Custom AGENTS'));
+
 // Custom AGENTS.md source: GitHub blob/raw file links resolve to raw text.
 // These are pure string checks; no network request is made to any URL.
 assert.equal(
