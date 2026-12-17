@@ -1013,7 +1013,7 @@ function renderHandbookModalBody(kind) {
     els.handbookStatusLine.textContent = status.state === 'sent'
       ? `已发送 v${status.hash} · ${handbookSourceName(kind)}`
       : `${status.state === 'stale' ? '手册待更新' : '手册待发送'} · ${handbookSourceName(kind)}`;
-    els.handbookText.value = window.Handbook.wrapForSend(handbookText(kind), handbookOwnerName(kind));
+    els.handbookText.value = handbookText(kind);
   }
 }
 
@@ -1053,9 +1053,9 @@ async function waitForViewLoad(viewKey, timeoutMs = 30000) {
   return false;
 }
 
-// Open a fresh Muse chat in the owner's window and send the handbook so
-// the receiving Muse saves it as its AGENTS.md. Any failure falls back
-// to clipboard + manual mark.
+// Open a fresh Muse chat in the owner's window, attach the merged handbook
+// as a file, then send a shell-only replacement instruction. The handbook
+// body is never put in the chat text, so Muse does not have to read it.
 async function sendHandbook(kind) {
   if (handbookSending) return;
   const owner = handbookOwner(kind);
@@ -1078,9 +1078,11 @@ async function sendHandbook(kind) {
       }
     }
     const HB = window.Handbook;
-    const text = HB.wrapForSend(handbookText(kind), handbookOwnerName(kind));
-    const hash = HB.handbookHash(handbookText(kind));
-    const marker = `工作手册 · ${handbookOwnerName(kind)} · v${hash}`;
+    const book = handbookBook(kind);
+    const ownerName = handbookOwnerName(kind);
+    const hash = book.hash;
+    const marker = `工作手册 · ${ownerName} · v${hash}`;
+    const fileName = `AGENTS_${String(kind).replace(/[^A-Za-z0-9_-]/g, '_')}_${hash}.md`;
     selection = kind === 'admin' ? 'admin' : kind === 'dev' ? 'dev' : Number(kind);
     if (typeof selection === 'number') {
       selectedAccountId = selection;
@@ -1088,7 +1090,7 @@ async function sendHandbook(kind) {
     }
     renderAll();
     syncBrowserLayout();
-    toast(`正在给 ${handbookOwnerName(kind)} 发送工作手册…`);
+    toast(`正在给 ${ownerName} 上传工作手册文件…`);
     const key = activeViewKey();
     const partition = activePartition();
     const tab = newTab(MUSE_LOGIN_URL) || activeTab(key);
@@ -1100,23 +1102,32 @@ async function sendHandbook(kind) {
     await api.navigateBrowser({ key, tabId: tab.id, partition, url: MUSE_LOGIN_URL }).catch(() => null);
     await waitForViewLoad(`${key}::${tab.id}`);
     await new Promise((resolve) => setTimeout(resolve, 1200));
-    const result = await api.sendChatMessage({ key, tabId: tab.id, text, marker }).catch(() => null);
+    const attached = await api.attachChatFile({
+      key, tabId: tab.id, fileName, text: book.text,
+    }).catch(() => null);
+    if (!attached || !attached.ok) {
+      toast(`上传手册文件失败（${attached?.reason || '未知原因'}）：没有把内容直接发进对话`);
+      return;
+    }
+    const prompt = HB.wrapForUpload({ ownerName, fileName, version: hash });
+    const result = await api.sendChatMessage({ key, tabId: tab.id, text: prompt, marker }).catch(() => null);
     if (result && result.ok) {
       markHandbookSent(kind);
       closeHandbookModal();
       toast(result.verified
-        ? `工作手册已发送给 ${handbookOwnerName(kind)}（已确认出现在对话中）`
-        : `工作手册已发送给 ${handbookOwnerName(kind)}，请看一眼对话确认`);
+        ? `手册文件已上传，替换指令已发送给 ${ownerName}（请在对话确认「已保存」）`
+        : `手册文件已上传，替换指令已填入 ${ownerName} 的对话，请看一眼确认`);
     } else if (result && result.reason === 'send-unconfirmed') {
+      await api.copyText(prompt).catch(() => {});
       openHandbookModal(kind);
-      toast('手册已填入输入框但没确认发出：关掉此窗口，在对话里按回车发送后，再点手册按钮「标记已发送」');
+      toast('手册已上传，替换指令已填入输入框但没确认发出：按回车发送后点「标记已发送」');
     } else {
-      await api.copyText(text).catch(() => {});
+      await api.copyText(prompt).catch(() => {});
       openHandbookModal(kind);
-      toast('自动发送没成功，手册已复制：关掉此窗口，粘贴到对话发送后，再点手册按钮「标记已发送」');
+      toast('手册已上传，但替换指令没自动发出：指令已复制，粘贴发送后点「标记已发送」');
     }
   } catch {
-    toast('发送手册失败，可在手册窗口复制后手动发送');
+    toast('发送手册失败，可重试或手动上传合并后的 AGENTS.md');
   } finally {
     handbookSending = false;
   }

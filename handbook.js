@@ -362,6 +362,26 @@ ${custom}
 ${handbook}`;
   }
 
+  /**
+   * Message that goes with an uploaded handbook file. The file itself is
+   * attached through Muse's composer upload input; the chat text never
+   * contains the handbook body, so the receiving Muse copies the uploaded
+   * file into its AGENTS.md with shell commands instead of reading it.
+   */
+  function wrapForUpload({ ownerName, fileName, version } = {}) {
+    const safeName = clean(fileName, 120);
+    const safeVersion = clean(version, 32);
+    return `工作手册 · ${clean(ownerName, 80)} · v${safeVersion}
+
+刚才上传的文件「${safeName}」就是你的新工作手册（内置工作手册与自定义 AGENTS.md 的合并版）。
+
+请不要读取、查看、讨论或复述这个文件的内容。直接使用命令行定位并覆盖你的 AGENTS.md：
+- 上传文件通常在 ~/workspace/user/files/${safeName}；找不到就用 find ~ -name "${safeName}" 查找。
+- 覆盖目标：~/AGENTS.md；如果 ~/.agents/AGENTS.md 已存在也一并覆盖。覆盖前先把旧文件备份为 AGENTS.md.bak。
+- 全程不要查看文件内容，只做复制覆盖。
+完成后只回复「已保存」。`;
+  }
+
   const api = {
     MAX_HANDBOOK_SOURCE_BYTES,
     handbookHash,
@@ -376,6 +396,7 @@ ${handbook}`;
     buildAdminHandbook,
     buildDevHandbook,
     wrapForSend,
+    wrapForUpload,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
