@@ -16,7 +16,7 @@ const REPO = 'yypyyd/muse-workbench';
 const API_BASE = `https://api.github.com/repos/${REPO}`;
 const HEARTBEAT_BRANCH = 'heartbeat';
 const HEARTBEAT_PATH = 'status/heartbeat.json';
-const CHECK_INTERVAL_MS = 5 * 60 * 1000;
+const CHECK_INTERVAL_MS = 60 * 1000;
 
 function shortSha(sha) {
   return String(sha || '').slice(0, 7);
@@ -56,13 +56,25 @@ function buildHeartbeat({ sha, version, machine, now }) {
   };
 }
 
-async function fetchRemoteHead(fetchFn) {
-  const response = await fetchFn(`${API_BASE}/commits/main`, {
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'muse-workbench-update-check' },
-  });
+/**
+ * Fetch the remote main head. Uses ETag conditional requests (304s do
+ * not count against GitHub's rate limit) and the heartbeat token when
+ * available (5000 req/hour authenticated vs 60 unauthenticated), so a
+ * 60-second poll stays comfortably within limits.
+ */
+async function fetchRemoteHead(fetchFn, { token = '', etag = '', lastSha = '' } = {}) {
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'muse-workbench-update-check' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (etag) headers['If-None-Match'] = etag;
+  const response = await fetchFn(`${API_BASE}/commits/main`, { headers });
+  if (response && response.status === 304) return { sha: lastSha, etag, notModified: true };
   if (!response || !response.ok) throw new Error(`remote head check failed: ${response ? response.status : 'no response'}`);
   const data = await response.json();
-  return String(data?.sha || '');
+  let nextEtag = etag;
+  try {
+    nextEtag = response.headers?.get?.('etag') || etag;
+  } catch { /* headers unavailable in tests */ }
+  return { sha: String(data?.sha || ''), etag: nextEtag, notModified: false };
 }
 
 async function githubApi(fetchFn, token, method, urlPath, body) {
@@ -141,12 +153,17 @@ function createUpdateChecker({ appDir, execFileFn, fetchFn, version, machine }) 
     }
   }
 
-  async function check() {
+  const remoteCache = { etag: '', sha: '' };
+
+  async function check(token = '') {
     const localSha = await getLocalHead();
     if (!localSha) return { state: 'not-a-git-checkout', localSha: '', remoteSha: '' };
     let remoteSha = '';
     try {
-      remoteSha = await fetchRemoteHead(fetchFn);
+      const remote = await fetchRemoteHead(fetchFn, { token, etag: remoteCache.etag, lastSha: remoteCache.sha });
+      remoteSha = remote.sha;
+      remoteCache.etag = remote.etag;
+      remoteCache.sha = remote.sha;
     } catch {
       return { state: 'check-failed', localSha, remoteSha: '' };
     }

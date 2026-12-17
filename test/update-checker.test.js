@@ -77,6 +77,23 @@ async function main() {
   assert.equal((await dirtyChecker.check()).state, 'blocked-dirty');
   assert.equal((await dirtyChecker.apply()).ok, false);
 
+  // ETag conditional requests: second poll sends If-None-Match and a
+  // 304 reuses the cached sha (304s do not consume rate limit).
+  const etagChecker = createUpdateChecker({
+    appDir: '/tmp/checkout',
+    execFileFn: async (cmd, args) => ({ stdout: args[0] === 'status' ? '' : 'newsha\n' }),
+    fetchFn: async (url, options = {}) => {
+      if (options.headers?.['If-None-Match'] === '"etag-1"') {
+        return { ok: false, status: 304, headers: { get: () => '"etag-1"' }, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, headers: { get: () => '"etag-1"' }, json: async () => ({ sha: 'newsha' }) };
+    },
+    version: '0.4.6',
+    machine: 'PC-1',
+  });
+  assert.equal((await etagChecker.check()).state, 'up-to-date');
+  assert.equal((await etagChecker.check()).state, 'up-to-date');
+
   console.log('UPDATE_CHECKER_TEST_OK');
 }
 
