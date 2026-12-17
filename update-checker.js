@@ -16,7 +16,7 @@ const REPO = 'yypyyd/muse-workbench';
 const API_BASE = `https://api.github.com/repos/${REPO}`;
 const HEARTBEAT_BRANCH = 'heartbeat';
 const HEARTBEAT_PATH = 'status/heartbeat.json';
-const CHECK_INTERVAL_MS = 60 * 1000;
+const CHECK_INTERVAL_MS = 30 * 1000;
 
 function shortSha(sha) {
   return String(sha || '').slice(0, 7);
