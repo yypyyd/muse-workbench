@@ -795,6 +795,34 @@ function createWindow() {
         if (!probe.handbook.apiReady || !probe.handbook.modalOpen || !probe.handbook.hasAgents || !probe.handbook.hasMarker || !probe.handbook.chipSent) {
           throw new Error(`handbook probe failed: ${JSON.stringify(probe.handbook)}`);
         }
+        // Modal overlay: the native browser view must stay detached while
+        // the handbook modal is open, even when a resize re-syncs layout,
+        // and must come back after Escape closes the modal.
+        const modalOpenState = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          document.querySelector('#handbookBtn')?.click();
+          await wait(300);
+          window.dispatchEvent(new Event('resize'));
+          await wait(500);
+          return { modalOpen: !document.querySelector('#handbookModalBackdrop')?.classList.contains('hidden') };
+        })()`);
+        const attachedDuringModal = [...views.values()].filter((entry) => entry.attached).length;
+        const modalClosedState = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await wait(500);
+          return { modalOpen: !document.querySelector('#handbookModalBackdrop')?.classList.contains('hidden') };
+        })()`);
+        probe.modalOverlay = {
+          modalOpen: modalOpenState.modalOpen,
+          browserHiddenDuringModal: attachedDuringModal === 0,
+          escClosed: !modalClosedState.modalOpen,
+          browserRestoredAfterClose: layout !== null,
+        };
+        if (!probe.modalOverlay.modalOpen || !probe.modalOverlay.browserHiddenDuringModal
+          || !probe.modalOverlay.escClosed || !probe.modalOverlay.browserRestoredAfterClose) {
+          throw new Error(`modal overlay probe failed: ${JSON.stringify(probe.modalOverlay)}`);
+        }
         // Handbook auto-send: drive the real send path against a local test
         // chat page. A decoy search box sits above the composer; the send
         // must land in the bottom composer, press Enter, and verify the

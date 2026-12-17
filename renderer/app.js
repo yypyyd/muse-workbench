@@ -671,8 +671,17 @@ async function cancelCookieImport() {
   syncBrowserLayout();
 }
 
+// The embedded browser is a native view above the page. While any overlay
+// (drawer or modal) is open it must stay hidden, including when a resize
+// or re-render re-syncs the layout mid-modal.
+function overlayOpen() {
+  return Boolean(drawerPanel)
+    || !els.handbookModalBackdrop?.classList.contains('hidden')
+    || !els.cookieModalBackdrop?.classList.contains('hidden');
+}
+
 function syncBrowserLayout() {
-  if (drawerPanel) {
+  if (overlayOpen()) {
     api.hideBrowser().catch(() => {});
     return;
   }
@@ -973,11 +982,11 @@ async function sendHandbook(kind) {
         : `工作手册已发送给 ${handbookOwnerName(kind)}，请看一眼对话确认`);
     } else if (result && result.reason === 'send-unconfirmed') {
       openHandbookModal(kind);
-      toast('手册已填入输入框但没确认发出：在对话里按回车发送后，点「标记已发送」');
+      toast('手册已填入输入框但没确认发出：关掉此窗口，在对话里按回车发送后，再点手册按钮「标记已发送」');
     } else {
       await api.copyText(text).catch(() => {});
       openHandbookModal(kind);
-      toast('自动发送没成功，手册已复制到剪贴板：粘贴到对话发送后，点「标记已发送」');
+      toast('自动发送没成功，手册已复制：关掉此窗口，粘贴到对话发送后，再点手册按钮「标记已发送」');
     }
   } catch {
     toast('发送手册失败，可在手册窗口复制后手动发送');
