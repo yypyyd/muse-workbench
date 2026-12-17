@@ -2476,6 +2476,14 @@ function bindEvents() {
   const renderUpdateStatus = (status) => {
     if (!updatePill || !status) return;
     const short = (sha) => String(sha || '').slice(0, 7);
+    const heartbeatEl = $('#heartbeatStatusText');
+    if (heartbeatEl && status.heartbeat) {
+      heartbeatEl.textContent = status.heartbeat === 'ok'
+        ? '心跳令牌：已配置 · 最近心跳成功'
+        : status.heartbeat === 'no-token'
+          ? '心跳令牌：未配置'
+          : `心跳令牌：已配置 · 最近心跳失败（${String(status.heartbeat).slice('failed:'.length)}）`;
+    }
     const versionEl = $('#appVersion');
     if (versionEl && status.version) {
       versionEl.textContent = `v${status.version}${status.localSha ? ` · ${short(status.localSha)}` : ''}`;
