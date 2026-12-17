@@ -2273,6 +2273,10 @@ function bindEvents() {
   const renderUpdateStatus = (status) => {
     if (!updatePill || !status) return;
     const short = (sha) => String(sha || '').slice(0, 7);
+    const versionEl = $('#appVersion');
+    if (versionEl && status.version) {
+      versionEl.textContent = `v${status.version}${status.localSha ? ` · ${short(status.localSha)}` : ''}`;
+    }
     if (status.state === 'update-available') {
       updatePill.hidden = false;
       updatePill.disabled = false;
