@@ -317,6 +317,11 @@ confirmCookieImport: async () => ({ written: 3, failed: 0, preview: true}),
 cancelCookieImport: async () => ({ ok: true}),
 
 sendChatMessage: async () => ({ ok: true, verified: true }),
+  fetchHandbookSource: async ({ url } = {}) => ({
+    ok: true,
+    text: `# 自定义 AGENTS.md\n\n（交互预览模拟内容，桌面版会拉取并缓存来源原文）\n\n来源：${String(url || '')}`,
+    resolvedUrl: String(url || ''),
+  }),
   copyText: async (text) => {
 clipboardMemory = String(text || '');
 try {

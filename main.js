@@ -1,10 +1,11 @@
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, safeStorage, session, shell, net } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { parseCookieFile } = require('./cookies');
+const Handbook = require('./handbook');
 const AdminAI = require('./admin-ai');
 const Gateway = require('./gateway');
 const { createSecretStore, createTokenStore } = require('./secret-store');
@@ -779,7 +780,7 @@ function createWindow() {
           return {
             apiReady,
             modalOpen,
-            hasAgents: text.includes('不要阅读') && text.includes('AGENTS.md'),
+            hasAgents: text.includes('请完整阅读') && text.includes('AGENTS.md'),
             hasMarker: text.startsWith('工作手册 ·'),
             statusBefore,
             chipSent: chipText.includes('手册已发送'),
@@ -966,6 +967,15 @@ ipcMain.handle('data:save', async (_event, state) => {
 });
 
 ipcMain.handle('data:path', () => dataFilePath());
+
+// Fetch a custom AGENTS.md source in the main process (the renderer has
+// connect-src 'none'). GitHub blob links are converted to raw text URLs.
+ipcMain.handle('handbook:fetch-source', async (_event, { url } = {}) => {
+  if (SMOKE) return { ok: false, error: '冒烟测试模式不访问外网' };
+  return Handbook.fetchHandbookSource(url, {
+    fetchImpl: (target, options) => net.fetch(target, options),
+  });
+});
 
 ipcMain.handle('browser:show', (_event, nextLayout) => {
   layout = nextLayout && typeof nextLayout === 'object' ? nextLayout : null;

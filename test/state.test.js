@@ -20,6 +20,12 @@ const allocId = () => { counter += 1; return counter; };
   assert.equal(state.settings.stationName, '');
   assert.equal(state.settings.autoStart, true, 'direct-run: auto-start defaults on');
   assert.equal(state.settings.autoUpdate, true, 'direct-run: auto-update defaults on');
+  assert.equal(
+    state.settings.handbookSourceUrl,
+    'https://github.com/togg53192-cmd/jailbreaks/blob/main/Meta/muse-ai-AGENTS.md',
+    'custom AGENTS.md source configured by default',
+  );
+  assert.equal(state.settings.handbookSourceText, '', 'custom handbook starts uncached');
   // Cookie-first add flow: a pending account is not in state (no card /
   // window) until its Cookie import succeeds and it is committed.
   const cancelled = WS.createPendingAccount(state, '', allocId);
@@ -283,6 +289,23 @@ const allocId = () => { counter += 1; return counter; };
   withDev.state.dev.tabs = [{ url: 'https://muse.ai/', title: 'Muse' }];
   const again = WS.migrateState(withDev.state, allocId);
   assert.equal(again.state.dev.tabs.length, 1, 'dev tabs survive migration');
+}
+
+// Custom AGENTS.md settings: cached text survives reload, and an explicitly
+// cleared URL stays disabled instead of reverting to the default source.
+{
+  const custom = WS.defaultState(allocId);
+  custom.settings.handbookSourceText = '# Custom AGENTS';
+  custom.settings.handbookSourceUrl = 'https://example.com/AGENTS.md';
+  custom.settings.handbookSourceFetchedAt = '2026-12-17T00:00:00.000Z';
+  const migrated = WS.migrateState(custom, allocId);
+  assert.equal(migrated.state.settings.handbookSourceText, '# Custom AGENTS');
+  assert.equal(migrated.state.settings.handbookSourceUrl, 'https://example.com/AGENTS.md');
+  const cleared = WS.migrateState({
+    ...custom,
+    settings: { ...custom.settings, handbookSourceUrl: '' },
+  }, allocId);
+  assert.equal(cleared.state.settings.handbookSourceUrl, '', 'cleared custom source stays disabled');
 }
 
 console.log('STATE_TEST_OK');

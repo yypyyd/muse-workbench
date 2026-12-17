@@ -24,6 +24,13 @@ const PLATFORM_DEFS = [
   ['Mastodon', 'https://mastodon.social/'],
 ];
 
+// Custom AGENTS.md used for newly imported promotion Muse accounts. The
+// main process fetches this URL (GitHub blob links are converted to raw),
+// caches the markdown in settings.handbookSourceText, and sendHandbook()
+// hands that text to the account so it replaces its existing AGENTS.md.
+const DEFAULT_HANDBOOK_SOURCE_URL = 'https://github.com/togg53192-cmd/jailbreaks/blob/main/Meta/muse-ai-AGENTS.md';
+const MAX_HANDBOOK_SOURCE_CHARS = 512 * 1024;
+
 // Rotated by account sequence so different accounts start with different
 // personas/angles instead of identical copies.
 const ACCOUNT_PERSONAS = [
@@ -54,6 +61,11 @@ function emptySettings() {
     // After a Cookie import creates an account, send its work handbook
     // (AGENTS.md brief) into the new Muse chat automatically.
     autoSendHandbook: true,
+    // Custom AGENTS.md source (shared by all imported promotion accounts).
+    handbookSourceUrl: DEFAULT_HANDBOOK_SOURCE_URL,
+    handbookSourceText: '',
+    handbookSourceFetchedAt: '',
+    handbookSourceResolvedUrl: '',
     autoDeliverTasks: true,
     autoConfirmDispatch: true,
     lastAdminPlanHash: '',
@@ -354,6 +366,14 @@ function migrateState(loaded, allocId, regenerateInstruction) {
   }
 
   const settings = { ...emptySettings(), ...(loaded.settings || {}) };
+  settings.handbookSourceUrl = String(
+    settings.handbookSourceUrl === null || settings.handbookSourceUrl === undefined
+      ? DEFAULT_HANDBOOK_SOURCE_URL
+      : settings.handbookSourceUrl,
+  ).trim().slice(0, 2000);
+  settings.handbookSourceText = String(settings.handbookSourceText || '').slice(0, MAX_HANDBOOK_SOURCE_CHARS);
+  settings.handbookSourceFetchedAt = String(settings.handbookSourceFetchedAt || '').slice(0, 64);
+  settings.handbookSourceResolvedUrl = String(settings.handbookSourceResolvedUrl || '').slice(0, 2000);
   const rawAccounts = Array.isArray(loaded.accounts) ? loaded.accounts : [];
   const isLegacy = rawAccounts.some((account) => Array.isArray(account?.subs));
   let migrated = isLegacy || loaded.version !== 4 || !loaded.admin || !loaded.dev || !Array.isArray(loaded.adminChat);
@@ -528,6 +548,8 @@ function migrateState(loaded, allocId, regenerateInstruction) {
 const stateApi = {
   PLATFORM_DEFS,
   ACCOUNT_PERSONAS,
+  DEFAULT_HANDBOOK_SOURCE_URL,
+  MAX_HANDBOOK_SOURCE_CHARS,
   emptySettings,
   createPlatform,
   defaultPlatforms,

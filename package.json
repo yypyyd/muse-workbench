@@ -24,6 +24,7 @@
       "gateway.js",
       "gateway-store.js",
       "gateway-manager.js",
+      "handbook.js",
       "renderer/**",
       "package.json"
     ],
