@@ -12,6 +12,10 @@ const ACCOUNT_STATUSES = ['待配置', '配置中', '可派单', '暂停'];
 const LOGIN_STATUSES = ['未登录', '已导入 Cookie', '已浏览器登录', '已清除'];
 const MUSE_LOGIN_URL = 'https://muse.ai/';
 const ADMIN_PARTITION = 'persist:muse-admin';
+// 工匠 (workbench developer) is a separate top-level window with its own
+// partition: Admin's session runs promotion, 工匠's session is for
+// workbench change requests. They never share login state or context.
+const DEV_PARTITION = 'persist:muse-dev';
 
 const PLATFORM_FORMATS = AI.PLATFORM_FORMATS;
 const ANGLES = AI.ANGLES;
@@ -72,6 +76,10 @@ function isAdminSelected() {
   return selection === 'admin';
 }
 
+function isDevSelected() {
+  return selection === 'dev';
+}
+
 function currentPlatform() {
   const account = currentAccount();
   if (!account) return null;
@@ -91,27 +99,32 @@ function viewKeyFor(account) {
 }
 
 const ADMIN_VIEW_KEY = 'admin';
+const DEV_VIEW_KEY = 'dev';
 
 function activeViewKey() {
   if (isAdminSelected()) return ADMIN_VIEW_KEY;
+  if (isDevSelected()) return DEV_VIEW_KEY;
   const account = currentAccount();
   return account ? viewKeyFor(account) : null;
 }
 
 function activePartition() {
   if (isAdminSelected()) return ADMIN_PARTITION;
+  if (isDevSelected()) return DEV_PARTITION;
   const account = currentAccount();
   return account ? partitionFor(account) : null;
 }
 
 function activeLabel() {
   if (isAdminSelected()) return 'Admin';
+  if (isDevSelected()) return '工匠';
   const account = currentAccount();
   return account ? account.name : '';
 }
 
 function activeInitialUrl() {
   if (isAdminSelected()) return state.admin.lastUrl || MUSE_LOGIN_URL;
+  if (isDevSelected()) return state.dev.lastUrl || MUSE_LOGIN_URL;
   const account = currentAccount();
   if (!account) return 'about:blank';
   return account.lastUrl || currentPlatform()?.url || MUSE_LOGIN_URL;
@@ -124,6 +137,7 @@ const MAX_TABS = 12;
 
 function ownerRecordForKey(key) {
   if (key === ADMIN_VIEW_KEY) return state.admin;
+  if (key === DEV_VIEW_KEY) return state.dev;
   return state.accounts.find((a) => viewKeyFor(a) === key) || null;
 }
 
@@ -290,7 +304,7 @@ function ensureSelection() {
   if (!state.accounts.some((a) => a.id === selectedAccountId)) {
     selectedAccountId = state.accounts[0]?.id ?? null;
   }
-  if (selection !== 'admin' && !state.accounts.some((a) => a.id === selection)) {
+  if (selection !== 'admin' && selection !== 'dev' && !state.accounts.some((a) => a.id === selection)) {
     selection = state.accounts[0]?.id ?? 'admin';
     if (selection !== 'admin') selectedAccountId = selection;
   }
@@ -383,10 +397,30 @@ function renderTree() {
     </section>`).join('')
     : '<div class="panel-section"><p class="muted">还没有 Muse。点击上方「+ 新增 Muse」并导入 Cookie，导入成功后才会出现账号卡片和它自己的窗口。Admin 仍可管理资料库和队列。</p></div>';
 
-  els.accountTree.innerHTML = adminCard + accountCards;
+  const devCard = `
+    <section class="account-card dev-card ${isDevSelected() ? 'selected' : ''}">
+      <button class="account-title" id="devCardBtn">
+        <strong>🔧 工匠</strong>
+        <span>工作台开发</span>
+      </button>
+      <div class="account-body">
+        <p class="account-meta">改工作台：修 bug · 加功能 · 改界面</p>
+        <span class="chips">
+          <span class="chip ${loginChipClass(state.dev.loginStatus)}">Muse 登录 · ${escapeHtml(state.dev.loginStatus)}</span>
+        </span>
+      </div>
+    </section>`;
+
+  els.accountTree.innerHTML = adminCard + devCard + accountCards;
 
   $('#adminCardBtn').addEventListener('click', () => {
     selection = 'admin';
+    renderAll();
+    syncBrowserLayout();
+    updateToolbarFromState();
+  });
+  $('#devCardBtn').addEventListener('click', () => {
+    selection = 'dev';
     renderAll();
     syncBrowserLayout();
     updateToolbarFromState();
@@ -504,6 +538,18 @@ function renderWorkspaceHead() {
       key: ADMIN_VIEW_KEY,
       label: 'Admin 的浏览器分区',
       owner: state.admin,
+    });
+    return;
+  }
+
+  if (isDevSelected()) {
+    els.currentInfo.innerHTML = '<h2>工匠 · 工作台开发</h2>';
+    els.platformRow.innerHTML = loginControlsHtml(' 工匠');
+    bindLoginControls({
+      partition: DEV_PARTITION,
+      key: DEV_VIEW_KEY,
+      label: '工匠的浏览器分区',
+      owner: state.dev,
     });
     return;
   }
@@ -717,6 +763,7 @@ async function openInCurrentView(url, options = {}) {
   if (!tab) return;
   tab.url = normalized;
   if (isAdminSelected()) state.admin.lastUrl = normalized;
+  else if (isDevSelected()) state.dev.lastUrl = normalized;
   else if (currentAccount()) currentAccount().lastUrl = normalized;
   persistTabs(key);
   renderTabs();
@@ -1342,6 +1389,15 @@ function renderSettingsPanel() {
       </div>
     </div>
     <div class="panel-section">
+      <h3>工匠</h3>
+      <p class="muted small-text">工匠是工作台的开发者，有独立的嵌入浏览器分区 <code>${escapeHtml(DEV_PARTITION)}</code>，与 Admin 分开：改工作台的需求在工匠窗口里聊，推广运营在 Admin 窗口里做。当前登录标记：<strong>${escapeHtml(state.dev.loginStatus)}</strong>。</p>
+      <div class="actions">
+        <button class="btn" id="devOpenLoginBtn">在工匠窗口登录 Muse</button>
+        <button class="btn" id="devImportCookieBtn">导入 Cookie 到工匠</button>
+        <button class="btn danger-outline" id="devClearLoginBtn">清除工匠登录状态</button>
+      </div>
+    </div>
+    <div class="panel-section">
       <h3>直接运行</h3>
       <p class="muted small-text">打开电脑就自动打开工作台，新版本自动下载并在退出时安装，不用每次手动启动和下载。只在打包版生效，下次启动时应用。</p>
       <div class="form-grid" style="margin-top:12px">
@@ -1467,6 +1523,32 @@ function renderSettingsPanel() {
     onCleared: () => {
       state.admin.loginStatus = '已清除';
       state.admin.lastUrl = '';
+      renderSettingsPanel();
+    },
+  }));
+  $('#devOpenLoginBtn').addEventListener('click', () => {
+    selection = 'dev';
+    closeDrawer();
+    renderAll();
+    openInCurrentView(MUSE_LOGIN_URL, { newTab: true });
+  });
+  $('#devImportCookieBtn').addEventListener('click', () => startCookieImport({
+    partition: DEV_PARTITION,
+    label: '工匠的浏览器分区',
+    onImported: () => {
+      state.dev.loginStatus = '已导入 Cookie';
+      scheduleSave();
+      renderAll();
+      renderSettingsPanel();
+    },
+  }));
+  $('#devClearLoginBtn').addEventListener('click', () => clearLoginState({
+    partition: DEV_PARTITION,
+    key: DEV_VIEW_KEY,
+    label: '工匠的登录状态',
+    onCleared: () => {
+      state.dev.loginStatus = '已清除';
+      state.dev.lastUrl = '';
       renderSettingsPanel();
     },
   }));
@@ -2317,6 +2399,7 @@ function bindEvents() {
     }
     if (payload.url && payload.url !== 'about:blank' && group && group.activeId === payload.tabId) {
       if (payload.key === ADMIN_VIEW_KEY) state.admin.lastUrl = payload.url;
+      else if (payload.key === DEV_VIEW_KEY) state.dev.lastUrl = payload.url;
       else {
         const account = state.accounts.find((a) => viewKeyFor(a) === payload.key);
         if (account) account.lastUrl = payload.url;
