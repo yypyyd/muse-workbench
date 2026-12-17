@@ -13,6 +13,8 @@ const allocId = () => { counter += 1; return counter; };
   assert.equal(state.version, 4);
   assert.deepEqual(state.adminChat, []);
   assert.equal(state.admin.name, 'Admin');
+  assert.equal(state.dev.name, '工匠', 'dev （工匠） owner exists by default');
+  assert.equal(state.dev.loginStatus, '未登录');
   assert.equal(state.accounts.length, 0, 'fresh state must not pre-create Muse accounts');
   assert.equal(state.admin.gateway.enabled, false, 'gateway default off');
   assert.equal(state.settings.stationName, '');
@@ -273,6 +275,14 @@ const allocId = () => { counter += 1; return counter; };
   state.admin.activeTabIndex = 0;
   const migrated = WS.migrateState(state, allocId);
   assert.equal(migrated.state.admin.tabs.length, 1, 'admin tabs survive migration');
+  // Legacy data without a dev owner gains 工匠 on migration; dev tabs persist.
+  const legacy = WS.defaultState(allocId);
+  delete legacy.dev;
+  const withDev = WS.migrateState(legacy, allocId);
+  assert.equal(withDev.state.dev.name, '工匠', 'migration adds dev owner');
+  withDev.state.dev.tabs = [{ url: 'https://muse.ai/', title: 'Muse' }];
+  const again = WS.migrateState(withDev.state, allocId);
+  assert.equal(again.state.dev.tabs.length, 1, 'dev tabs survive migration');
 }
 
 console.log('STATE_TEST_OK');

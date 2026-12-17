@@ -184,6 +184,22 @@ function createAdmin() {
   };
 }
 
+/**
+ * 工匠 (the workbench developer) gets its own window + partition, fully
+ * separate from Admin: Admin's Muse session runs promotion operations,
+ * 工匠's session is where the user asks for workbench changes. The two
+ * never share a browser session or conversation context.
+ */
+function createDev() {
+  return {
+    name: '工匠',
+    loginStatus: '未登录',
+    lastUrl: '',
+    tabs: [],
+    activeTabIndex: 0,
+  };
+}
+
 const GATEWAY_TASK_STATUSES = ['未发送', '发送中', '已回复', '需人工处理', '发送失败'];
 
 function normalizeTaskGateway(raw) {
@@ -217,6 +233,7 @@ function defaultState(allocId) {
   return {
     version: 4,
     admin: createAdmin(),
+    dev: createDev(),
     settings: emptySettings(),
     // Fresh installs start with Admin only: no Muse account/window exists
     // until a Cookie import for a new Muse succeeds. Existing data keeps
@@ -318,7 +335,7 @@ function migrateState(loaded, allocId, regenerateInstruction) {
   const settings = { ...emptySettings(), ...(loaded.settings || {}) };
   const rawAccounts = Array.isArray(loaded.accounts) ? loaded.accounts : [];
   const isLegacy = rawAccounts.some((account) => Array.isArray(account?.subs));
-  let migrated = isLegacy || loaded.version !== 4 || !loaded.admin || !Array.isArray(loaded.adminChat);
+  let migrated = isLegacy || loaded.version !== 4 || !loaded.admin || !loaded.dev || !Array.isArray(loaded.adminChat);
 
   let accounts = rawAccounts.map((raw, index) => {
     const seq = Number(raw?.seq) || index + 1;
@@ -380,6 +397,15 @@ function migrateState(loaded, allocId, regenerateInstruction) {
   admin.lastUrl = String(admin.lastUrl || '');
   Object.assign(admin, normalizeTabs(admin.tabs, admin.lastUrl, admin.activeTabIndex));
   admin.gateway = normalizeGatewayConfig(admin.gateway, 18081);
+
+  const dev = {
+    ...createDev(),
+    ...(loaded.dev && typeof loaded.dev === 'object' ? loaded.dev : {}),
+  };
+  dev.name = String(dev.name || '工匠');
+  dev.loginStatus = String(dev.loginStatus || '未登录');
+  dev.lastUrl = String(dev.lastUrl || '');
+  Object.assign(dev, normalizeTabs(dev.tabs, dev.lastUrl, dev.activeTabIndex));
 
   const rawTasks = Array.isArray(loaded.tasks) ? loaded.tasks : [];
   let tasks = rawTasks.map((raw) => {
@@ -460,6 +486,7 @@ function migrateState(loaded, allocId, regenerateInstruction) {
   const state = {
     version: 4,
     admin,
+    dev,
     settings,
     accounts,
     tasks,
@@ -480,6 +507,7 @@ const stateApi = {
   createPendingAccount,
   commitPendingAccount,
   createAdmin,
+  createDev,
   createGatewayConfig,
   normalizeGatewayConfig,
   normalizeTaskGateway,

@@ -319,6 +319,9 @@ td input { min-width: 90px; }
 .admin-card { border-color: #7c3aed; background: linear-gradient(180deg, #1d1730, var(--panel)); }
 .admin-card .account-title { background: #2a2145; }
 .admin-card.selected { border-color: #a78bfa; box-shadow: 0 0 0 1px rgba(167,139,250,.45); }
+.dev-card { border-color: #b45309; background: linear-gradient(180deg, #241a10, var(--panel)); }
+.dev-card .account-title { background: #33240f; }
+.dev-card.selected { border-color: #f59e0b; box-shadow: 0 0 0 1px rgba(245,158,11,.45); }
 .account-check-list { display: grid; gap: 8px; margin-top: 10px; }
 .account-check {
   display: flex; gap: 10px; align-items: center; cursor: pointer;
