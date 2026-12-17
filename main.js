@@ -1,0 +1,1015 @@
+'use strict';
+
+const { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, safeStorage, session, shell } = require('electron');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { parseCookieFile } = require('./cookies');
+const AdminAI = require('./admin-ai');
+const Gateway = require('./gateway');
+const { createSecretStore } = require('./secret-store');
+const { createGatewayStore } = require('./gateway-store');
+const { createGatewayManager } = require('./gateway-manager');
+
+if (process.env.MUSE_WORKBENCH_NO_SANDBOX === '1') {
+  app.commandLine.appendSwitch('no-sandbox');
+}
+
+const SMOKE = process.env.MUSE_WORKBENCH_SMOKE === '1';
+if (SMOKE) {
+  // Isolated fresh profile: smoke verifies the Admin-only empty state and
+  // the add-Muse flow without touching real user data.
+  const smokeDir = process.env.MUSE_WORKBENCH_SMOKE_USERDATA
+    || require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'muse-workbench-smoke-'));
+  app.setPath('userData', smokeDir);
+}
+let mainWindow = null;
+
+/** Embedded browser views, keyed by 'admin' or `account:${accountId}` (one window per owner). */
+const views = new Map(); // key -> { view, partition, attached }
+let layout = null; // { bounds, slots: [slot|null], activeKey }
+const pendingCookieImports = new Map(); // importId -> { partition, label, cookies, expiresAt } (values never leave main)
+
+function dataFilePath() {
+  return path.join(app.getPath('userData'), 'workbench-data.json');
+}
+
+let secretStore = null;
+function getSecretStore() {
+  if (!secretStore) {
+    secretStore = createSecretStore({ userDataDir: app.getPath('userData'), safeStorage });
+  }
+  return secretStore;
+}
+
+let gatewayStore = null;
+function getGatewayStore() {
+  if (!gatewayStore) {
+    gatewayStore = createGatewayStore({ userDataDir: app.getPath('userData'), safeStorage });
+  }
+  return gatewayStore;
+}
+
+function gatewaySourceDir() {
+  // Packaged: extraResources copies gateway/ next to the app resources.
+  // Dev: the source tree next to main.js.
+  const packaged = path.join(process.resourcesPath || '', 'gateway', 'muse-gateway');
+  try {
+    require('node:fs').accessSync(path.join(packaged, 'server.py'));
+    return packaged;
+  } catch {
+    return path.join(__dirname, 'gateway', 'muse-gateway');
+  }
+}
+
+let gatewayManager = null;
+function getGatewayManager() {
+  if (!gatewayManager) {
+    gatewayManager = createGatewayManager({
+      userDataDir: app.getPath('userData'),
+      gatewaySourceDir: gatewaySourceDir(),
+      getApiKey: (owner) => getGatewayStore().getApiKey(owner),
+      ensureApiKey: (owner) => getGatewayStore().ensureApiKey(owner),
+    });
+  }
+  return gatewayManager;
+}
+
+// At most 2 gateway sends in flight across all accounts.
+const gatewaySendLimiter = Gateway.createLimiter(Gateway.MAX_CONCURRENT_SENDS);
+
+function isHttpUrl(value) {
+  try {
+    const url = new URL(String(value));
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function sendBrowserState(key) {
+  const entry = views.get(key);
+  if (!entry || !mainWindow || mainWindow.isDestroyed()) return;
+  const wc = entry.view.webContents;
+  if (wc.isDestroyed()) return;
+  mainWindow.webContents.send('browser:state', {
+    key,
+    url: wc.getURL(),
+    title: wc.getTitle(),
+    canGoBack: wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack(),
+    canGoForward: wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward(),
+    loading: wc.isLoading(),
+  });
+}
+
+// Present a plain Chrome UA (matching the bundled Chromium) instead of the
+// default Electron UA: some sites treat an "Electron/..." UA as an embedded
+// webview and their realtime/chat connections misbehave or get risk-flagged.
+function chromeUserAgent() {
+  const chrome = process.versions.chrome || '130.0.0.0';
+  const platform = process.platform === 'win32'
+    ? 'Windows NT 10.0; Win64; x64'
+    : process.platform === 'darwin'
+      ? 'Macintosh; Intel Mac OS X 10_15_7'
+      : 'X11; Linux x86_64';
+  return `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`;
+}
+
+// Harmless permissions chat/web apps commonly ask for; device permissions
+// (media, geolocation, midi, usb, serial, hid, bluetooth) stay denied.
+const ALLOWED_PERMISSIONS = new Set(['notifications', 'fullscreen', 'clipboard-sanitized-write', 'pointerLock']);
+
+function configureSession(partition) {
+  const ses = session.fromPartition(partition);
+  ses.setUserAgent(chromeUserAgent());
+  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
+  ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+  return ses;
+}
+
+function ensureView(key, partition, initialUrl) {
+  const existing = views.get(key);
+  if (existing && !existing.view.webContents.isDestroyed()) return existing;
+  if (existing) views.delete(key);
+
+  configureSession(partition);
+  const view = new WebContentsView({
+    webPreferences: {
+      partition,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      // Keep timers/WebSocket heartbeats alive when the view is detached
+      // (drawer open / other account selected) so chat long-connections
+      // do not stall in the background.
+      backgroundThrottling: false,
+      // No preload: embedded pages must never reach the workbench bridge.
+    },
+  });
+  const entry = { view, partition, attached: false };
+  views.set(key, entry);
+
+  const wc = view.webContents;
+  wc.setWindowOpenHandler(({ url }) => {
+    if (isHttpUrl(url)) {
+      // Keep logins/popups inside this Muse's own partition view.
+      wc.loadURL(url).catch(() => {});
+    } else if (/^(mailto|tel):/i.test(url)) {
+      shell.openExternal(url).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+  wc.on('will-navigate', (event, url) => {
+    if (!isHttpUrl(url) && url !== 'about:blank') event.preventDefault();
+  });
+  for (const eventName of [
+    'did-navigate',
+    'did-navigate-in-page',
+    'page-title-updated',
+    'did-start-loading',
+    'did-stop-loading',
+    'did-finish-load',
+  ]) {
+    wc.on(eventName, () => sendBrowserState(key));
+  }
+  const reportLoadError = (errorCode, errorDescription, rawUrl) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    let host = '';
+    try { host = new URL(rawUrl).hostname; } catch { /* keep empty */ }
+    const dedupeKey = `${errorCode}|${host}`;
+    const now = Date.now();
+    if (entry.lastLoadError?.key === dedupeKey && now - entry.lastLoadError.at < 5000) return;
+    entry.lastLoadError = { key: dedupeKey, at: now };
+    // Host only: full URLs may carry tokens in the query string.
+    mainWindow.webContents.send('browser:load-error', {
+      key,
+      errorCode,
+      errorDescription,
+      url: host ? `https://${host}/` : '',
+    });
+  };
+  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
+    // Subframe/subresource failures matter too (chat gateways load in
+    // frames/workers); -3 is ERR_ABORTED from normal navigation cancels.
+    if (errorCode !== -3) reportLoadError(errorCode, errorDescription, validatedUrl);
+    if (isMainFrame) sendBrowserState(key);
+  });
+  wc.on('render-process-gone', (_event, details) => {
+    reportLoadError(0, `页面进程退出（${details?.reason || 'unknown'}），可点「清缓存重载」`, wc.getURL());
+  });
+  wc.on('unresponsive', () => {
+    reportLoadError(0, '页面无响应，可点「清缓存重载」', wc.getURL());
+  });
+
+  if (isHttpUrl(initialUrl)) {
+    wc.loadURL(initialUrl).catch(() => {});
+  } else {
+    wc.loadURL('about:blank').catch(() => {});
+  }
+  return entry;
+}
+
+function detach(entry) {
+  if (entry.attached && mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.contentView.removeChildView(entry.view);
+    } catch {
+      /* already removed */
+    }
+  }
+  entry.attached = false;
+}
+
+function applyLayout() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  // Single-window mode: only the first slot (Admin or the selected top-level
+  // account) is ever attached; every other view is detached.
+  const slot = layout && layout.bounds && layout.bounds.width > 0 && layout.bounds.height > 0
+    && Array.isArray(layout.slots)
+    ? layout.slots.find((item) => item && item.key && item.partition)
+    : null;
+  if (slot) {
+    const entry = ensureView(slot.key, slot.partition, slot.initialUrl);
+    if (!entry.attached) {
+      mainWindow.contentView.addChildView(entry.view);
+      entry.attached = true;
+    }
+    entry.view.setBounds({
+      x: Math.round(layout.bounds.x),
+      y: Math.round(layout.bounds.y),
+      width: Math.max(0, Math.round(layout.bounds.width)),
+      height: Math.max(0, Math.round(layout.bounds.height)),
+    });
+    entry.view.setVisible(true);
+    sendBrowserState(slot.key);
+  }
+  for (const [key, entry] of views) {
+    if (!slot || key !== slot.key) detach(entry);
+  }
+}
+
+function closeView(key) {
+  const entry = views.get(key);
+  if (!entry) return false;
+  detach(entry);
+  views.delete(key);
+  if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+  return true;
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1680,
+    height: 1040,
+    minWidth: 1120,
+    minHeight: 720,
+    title: 'Muse 工作台',
+    backgroundColor: '#0f141b',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
+    query: SMOKE ? { smoke: '1' } : {},
+  });
+
+  mainWindow.on('resize', () => applyLayout());
+  mainWindow.on('closed', () => {
+    for (const key of [...views.keys()]) closeView(key);
+    mainWindow = null;
+  });
+
+  if (SMOKE) {
+    mainWindow.webContents.on('console-message', (_event, level, message) => {
+      console.log(`RENDERER_CONSOLE level=${level} ${message}`);
+    });
+    mainWindow.webContents.once('did-finish-load', async () => {
+      try {
+        const probe = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const base = { title: document.title, hasApi: Boolean(window.workbench), heading: document.querySelector('h1')?.textContent || '', adminEntry: Boolean(document.querySelector('#adminCardBtn')), accountCards: document.querySelectorAll('[data-account]').length, legacySubCards: document.querySelectorAll('.sub-card').length, platformButtons: document.querySelectorAll('[data-platform]').length, importCookieButton: Boolean(document.querySelector('#importCookieBtn')), bodyHasLegacyMode: document.body.textContent.includes('A/B/C') };
+          document.querySelector('[data-panel="adminAi"]')?.click();
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          return { ...base,
+            adminAiButton: Boolean(document.querySelector('[data-panel="adminAi"]')),
+            adminAiInput: Boolean(document.querySelector('#adminAiInput')),
+            adminAiSend: Boolean(document.querySelector('#adminAiSendBtn')),
+            aiBaseUrlInput: Boolean(document.querySelector('#aiBaseUrlInput')),
+            aiModelInput: Boolean(document.querySelector('#aiModelInput')),
+            aiApiKeyInput: Boolean(document.querySelector('#aiApiKeyInput')),
+            aiTestButton: Boolean(document.querySelector('#aiTestBtn')),
+            gatewayNavButton: Boolean(document.querySelector('[data-panel="gateway"]')),
+          };
+        })()`);
+        const gatewayProbe = await mainWindow.webContents.executeJavaScript(`(async () => {
+          document.querySelector('[data-panel="gateway"]')?.click();
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          return {
+            gatewayPanel: Boolean(document.querySelector('#gatewayPanel')),
+            gatewayRiskText: document.body.textContent.includes('非官方网关协议'),
+            gatewayEnableToggle: Boolean(document.querySelector('[data-gateway-enable]')),
+            gatewayBaseUrlInput: Boolean(document.querySelector('[data-gateway-base-url]')),
+            gatewayHealthButton: Boolean(document.querySelector('[data-gateway-health]')),
+            gatewayCookieExport: Boolean(document.querySelector('[data-gateway-cookie-export]')),
+            gatewaySidecarStart: Boolean(document.querySelector('[data-gateway-start]')),
+            gatewayAdminDispatch: Boolean(document.querySelector('#gatewayDispatchBtn')),
+          };
+        })()`);
+        Object.assign(probe, gatewayProbe);
+        const queueProbe = await mainWindow.webContents.executeJavaScript(`(async () => {
+          document.querySelector('[data-panel="queue"]')?.click();
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          return { queuePanel: document.body.textContent.includes('发布队列') };
+        })()`);
+        Object.assign(probe, queueProbe);
+        const emptyProbe = await mainWindow.webContents.executeJavaScript(`(async () => {
+          document.querySelector('#closeDrawerBtn')?.click();
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return {
+            freshAccountCards: document.querySelectorAll('[data-account]').length,
+            addClaudeButtonText: document.querySelector('#addAccountBtn')?.textContent.trim() || '',
+            emptyStateText: document.body.textContent.includes('还没有 Muse 窗口'),
+            headerPlatformButtons: document.querySelectorAll('.platform-row [data-platform]').length,
+            greenTitleBar: Boolean(document.querySelector('#viewHeaders, .view-header, .view-headers')),
+            adminLoginControls: Boolean(document.querySelector('#importCookieBtn')),
+            forceReloadButton: Boolean(document.querySelector('#forceReloadBtn')),
+          };
+        })()`);
+        Object.assign(probe, emptyProbe);
+        if (process.env.MUSE_WORKBENCH_SCREENSHOT) {
+          const emptyImage = await mainWindow.webContents.capturePage();
+          await fs.writeFile(process.env.MUSE_WORKBENCH_SCREENSHOT.replace(/\.png$/i, '-empty.png'), emptyImage.toPNG());
+        }
+        const addProbe = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const modalVisible = () => !document.querySelector('#cookieModalBackdrop')?.classList.contains('hidden');
+          // 1) Click add -> import preview modal, still NO account card.
+          document.querySelector('#addAccountBtn')?.click();
+          await wait(600);
+          const afterClickAdd = {
+            accountCards: document.querySelectorAll('[data-account]').length,
+            importModalVisible: modalVisible(),
+            modalTargetNewClaude: document.querySelector('#cookieModalBody')?.textContent.includes('新建 Muse') || false,
+            confirmButtonText: document.querySelector('#cookieConfirmBtn')?.textContent.trim() || '',
+          };
+          window.__smokeImportModal = afterClickAdd;
+          return afterClickAdd;
+        })()`);
+        if (process.env.MUSE_WORKBENCH_SCREENSHOT) {
+          const importImage = await mainWindow.webContents.capturePage();
+          await fs.writeFile(process.env.MUSE_WORKBENCH_SCREENSHOT.replace(/\.png$/i, '-import.png'), importImage.toPNG());
+        }
+        const addProbe2 = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          // 2) Cancel the preview -> still no account.
+          document.querySelector('#cookieCancelBtn')?.click();
+          await wait(600);
+          const afterCancel = {
+            accountCards: document.querySelectorAll('[data-account]').length,
+            toast: document.querySelector('#toast')?.textContent || '',
+          };
+          // 3) Add again and confirm import -> account 1 appears.
+          document.querySelector('#addAccountBtn')?.click();
+          await wait(600);
+          document.querySelector('#cookieConfirmBtn')?.click();
+          await wait(800);
+          const afterOne = {
+            accountCards: document.querySelectorAll('[data-account]').length,
+            headerPlatformButtons: document.querySelectorAll('.platform-row [data-platform]').length,
+            accountLoginControls: document.body.textContent.includes('导入 Cookie 到 Muse 账号 1'),
+            loginStatusImported: document.body.textContent.includes('登录 · 已导入 Cookie'),
+            cardPlatformChips: [...document.querySelectorAll('.account-card .chip')].filter((chip) => /GitHub|DEV\.to|Reddit|Discord|Bluesky|Medium|Substack|Mastodon|开源中国/.test(chip.textContent)).length,
+          };
+          // 4) Add a second Muse the same way.
+          document.querySelector('#addAccountBtn')?.click();
+          await wait(600);
+          document.querySelector('#cookieConfirmBtn')?.click();
+          await wait(800);
+          return {
+            afterClickAdd: window.__smokeImportModal,
+            afterCancel,
+            afterOne,
+            afterTwoAccountCards: document.querySelectorAll('[data-account]').length,
+            secondWindowLoginControls: document.body.textContent.includes('导入 Cookie 到 Muse 账号 2'),
+          };
+        })()`);
+        Object.assign(addProbe, addProbe2);
+        Object.assign(probe, addProbe);
+        // Exercise a real embedded view + partition, without visiting any site.
+        const entry = ensureView('smoke:smoke', 'persist:muse-smoke-test', 'about:blank');
+        mainWindow.contentView.addChildView(entry.view);
+        entry.attached = true;
+        entry.view.setBounds({ x: 320, y: 160, width: 640, height: 420 });
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        closeView('smoke:smoke');
+        const ses = session.fromPartition('persist:muse-smoke-test');
+        await ses.clearStorageData();
+        await ses.clearCache();
+        // Fake-cookie import path test (example.com only, no real credentials).
+        const fake = parseCookieFile(JSON.stringify([
+          { name: 'smoke_session', value: 'fake-value', domain: '.example.com', path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: Math.floor(Date.now() / 1000) + 3600 },
+          { name: 'expired_one', value: 'fake', domain: 'example.com', path: '/', expirationDate: 1000000000 },
+        ]));
+        const hostFake = parseCookieFile(JSON.stringify({
+          cookies: [{ name: '__Host-smoke', value: 'fake', domain: '.example.com', path: '/chat', secure: false, hostOnly: false, sameSite: 'lax', expirationDate: Math.floor(Date.now() / 1000) + 3600 }],
+          cookie_header: '__Host-smoke=fake',
+        }));
+        const hostResult = await writeCookies('persist:muse-smoke-cookies', hostFake.cookies);
+        console.log(`HOST_COOKIE_SMOKE written=${hostResult.written} failed=${hostResult.failed} failures=${JSON.stringify(hostResult.failures)}`);
+        const cookieResult = await writeCookies('persist:muse-smoke-cookies', fake.cookies);
+        const stored = await session.fromPartition('persist:muse-smoke-cookies').cookies.get({ domain: 'example.com' });
+        await session.fromPartition('persist:muse-smoke-cookies').clearStorageData();
+        const afterClear = await session.fromPartition('persist:muse-smoke-cookies').cookies.get({ domain: 'example.com' });
+        console.log(`COOKIE_SMOKE parsed=${fake.cookies.length} expiredSkipped=${fake.skippedExpired} written=${cookieResult.written} failed=${cookieResult.failed} stored=${stored.length} afterClear=${afterClear.length}`);
+        if (process.env.MUSE_WORKBENCH_SCREENSHOT) {
+          const image = await mainWindow.webContents.capturePage();
+          await fs.writeFile(process.env.MUSE_WORKBENCH_SCREENSHOT, image.toPNG());
+        }
+        console.log(`SMOKE_OK ${JSON.stringify(probe)}`);
+        app.exit(0);
+      } catch (error) {
+        console.error('SMOKE_FAILED', error);
+        app.exit(1);
+      }
+    });
+    setTimeout(() => {
+      console.error('SMOKE_TIMEOUT');
+      app.exit(2);
+    }, 30000).unref();
+  }
+}
+
+ipcMain.handle('data:load', async () => {
+  try {
+    const raw = await fs.readFile(dataFilePath(), 'utf8');
+    return JSON.parse(raw);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+});
+
+ipcMain.handle('data:save', async (_event, state) => {
+  if (!state || typeof state !== 'object') throw new Error('Invalid state');
+  // Defensive: credentials must never land in workbench-data.json.
+  const serialized = JSON.stringify(AdminAI.stripSecrets(state), null, 2);
+  if (serialized.length > 20 * 1024 * 1024) throw new Error('State too large');
+  const file = dataFilePath();
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  await fs.writeFile(tmp, serialized, 'utf8');
+  await fs.rename(tmp, file);
+  return { ok: true, path: file };
+});
+
+ipcMain.handle('data:path', () => dataFilePath());
+
+ipcMain.handle('browser:show', (_event, nextLayout) => {
+  layout = nextLayout && typeof nextLayout === 'object' ? nextLayout : null;
+  applyLayout();
+  return { ok: true, openViews: [...views.keys()] };
+});
+
+ipcMain.handle('browser:hide', () => {
+  layout = null;
+  applyLayout();
+  return { ok: true };
+});
+
+ipcMain.handle('browser:navigate', (_event, { key, partition, url } = {}) => {
+  if (!key || !partition) throw new Error('Missing browser key or partition');
+  if (!isHttpUrl(url)) throw new Error('Only http/https URLs can be opened in the embedded browser');
+  const entry = ensureView(key, partition, url);
+  entry.view.webContents.loadURL(url).catch(() => {});
+  applyLayout();
+  return { ok: true };
+});
+
+ipcMain.handle('browser:action', async (_event, { key, action } = {}) => {
+  const entry = views.get(key);
+  if (!entry) return { ok: false, reason: 'view-not-open' };
+  const wc = entry.view.webContents;
+  if (action === 'back') {
+    if (wc.navigationHistory) wc.navigationHistory.goBack();
+    else if (wc.canGoBack()) wc.goBack();
+  } else if (action === 'forward') {
+    if (wc.navigationHistory) wc.navigationHistory.goForward();
+    else if (wc.canGoForward()) wc.goForward();
+  } else if (action === 'reload') {
+    wc.reload();
+  } else if (action === 'force-reload') {
+    // Clear HTTP cache (NOT cookies/storage, login survives) and reload
+    // ignoring cache: recovers stale service-worker/app-shell states where
+    // the page opens but realtime chat never connects.
+    try { await session.fromPartition(entry.partition).clearCache(); } catch { /* reload anyway */ }
+    wc.reloadIgnoringCache();
+  } else if (action === 'stop') {
+    wc.stop();
+  } else {
+    return { ok: false, reason: 'unknown-action' };
+  }
+  sendBrowserState(key);
+  return { ok: true };
+});
+
+ipcMain.handle('browser:close', (_event, { key } = {}) => ({ ok: closeView(key) }));
+
+ipcMain.handle('browser:clear-partition', async (_event, { partition } = {}) => {
+  if (!partition || !String(partition).startsWith('persist:muse-')) {
+    throw new Error('Refusing to clear an unknown partition');
+  }
+  for (const [key, entry] of [...views]) {
+    if (entry.partition === partition) closeView(key);
+  }
+  const ses = session.fromPartition(partition);
+  await ses.clearStorageData();
+  await ses.clearCache();
+  return { ok: true };
+});
+
+ipcMain.handle('browser:open-external', async (_event, { url } = {}) => {
+  if (!isHttpUrl(url)) throw new Error('Only http/https URLs can be opened externally');
+  await shell.openExternal(url);
+  return { ok: true };
+});
+
+
+async function writeCookies(partition, cookies) {
+  const ses = session.fromPartition(partition);
+  let written = 0;
+  const failures = [];
+  for (const cookie of cookies) {
+    try {
+      await ses.cookies.set(cookie);
+      written += 1;
+    } catch (error) {
+      // Report name/domain only (never values) so failures are not silent.
+      let host = '';
+      try { host = new URL(cookie.url).hostname; } catch { /* ignore */ }
+      failures.push({
+        name: cookie.name,
+        domain: host,
+        error: String(error?.message || 'rejected').slice(0, 160),
+      });
+    }
+  }
+  try { await ses.cookies.flushStore(); } catch { /* older runtimes */ }
+  return { written, failed: failures.length, failures };
+}
+
+function assertImportPartition(partition) {
+  if (!partition || !/^persist:muse-[A-Za-z0-9_-]+$/.test(String(partition))) {
+    throw new Error('Cookie 只能导入到工作台的 Muse 浏览器分区');
+  }
+}
+
+ipcMain.handle('cookies:preview-import', async (_event, { partition, label } = {}) => {
+  assertImportPartition(partition);
+  if (SMOKE) {
+    // Fake cookies only (example.com): lets the smoke run exercise the
+    // cookie-first add-Muse flow without a file dialog or real credentials.
+    const parsed = parseCookieFile(JSON.stringify([
+      { name: 'smoke_session', value: 'fake-value', domain: '.example.com', path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: Math.floor(Date.now() / 1000) + 3600 },
+      { name: 'expired_one', value: 'fake', domain: 'example.com', path: '/', expirationDate: 1000000000 },
+    ]));
+    const importId = crypto.randomUUID();
+    pendingCookieImports.set(importId, {
+      partition,
+      label: label || partition,
+      cookies: parsed.cookies,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    return {
+      canceled: false,
+      empty: false,
+      importId,
+      fileName: 'smoke-fake-cookies.json',
+      format: parsed.format,
+      totalParsed: parsed.totalParsed,
+      importable: parsed.cookies.length,
+      skippedExpired: parsed.skippedExpired,
+      skippedInvalid: parsed.skippedInvalid,
+      domainCounts: parsed.domainCounts,
+      overwriteCount: 0,
+    };
+  }
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: `导入 Cookie 到 ${label || partition}`,
+    properties: ['openFile'],
+    filters: [
+      { name: 'Cookie 文件', extensions: ['txt', 'json'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled || !result.filePaths.length) return { canceled: true };
+  const filePath = result.filePaths[0];
+  const stat = await fs.stat(filePath);
+  if (stat.size > 5 * 1024 * 1024) throw new Error('Cookie 文件过大（超过 5 MB），已拒绝导入');
+  const content = await fs.readFile(filePath, 'utf8');
+  const parsed = parseCookieFile(content);
+  if (!parsed.cookies.length) {
+    return {
+      canceled: false,
+      empty: true,
+      fileName: path.basename(filePath),
+      format: parsed.format,
+      totalParsed: parsed.totalParsed,
+      skippedExpired: parsed.skippedExpired,
+      skippedInvalid: parsed.skippedInvalid,
+      domainCounts: parsed.domainCounts,
+      overwriteCount: 0,
+    };
+  }
+  // Estimate overwrites without exposing any values to the renderer.
+  let overwriteCount = 0;
+  try {
+    const existing = await session.fromPartition(partition).cookies.get({});
+    const existingKeys = new Set(existing.map((c) => `${c.name}|${(c.domain || '').replace(/^\./, '')}|${c.path || '/'}`));
+    for (const cookie of parsed.cookies) {
+      const host = new URL(cookie.url).hostname;
+      if (existingKeys.has(`${cookie.name}|${host}|${cookie.path}`)) overwriteCount += 1;
+    }
+  } catch { /* estimate only */ }
+  const importId = crypto.randomUUID();
+  pendingCookieImports.set(importId, {
+    partition,
+    label: label || partition,
+    cookies: parsed.cookies,
+    expiresAt: Date.now() + 10 * 60 * 1000,
+  });
+  return {
+    canceled: false,
+    empty: false,
+    importId,
+    fileName: path.basename(filePath),
+    format: parsed.format,
+    totalParsed: parsed.totalParsed,
+    importable: parsed.cookies.length,
+    skippedExpired: parsed.skippedExpired,
+    skippedInvalid: parsed.skippedInvalid,
+    domainCounts: parsed.domainCounts,
+    overwriteCount,
+  };
+});
+
+ipcMain.handle('cookies:confirm-import', async (_event, { importId } = {}) => {
+  const pending = pendingCookieImports.get(importId);
+  if (!pending) throw new Error('导入预览已失效，请重新选择文件');
+  pendingCookieImports.delete(importId);
+  if (pending.expiresAt < Date.now()) throw new Error('导入预览已过期，请重新选择文件');
+  const result = await writeCookies(pending.partition, pending.cookies);
+  return { ok: true, ...result, total: pending.cookies.length };
+});
+
+ipcMain.handle('cookies:cancel-import', (_event, { importId } = {}) => {
+  pendingCookieImports.delete(importId);
+  return { ok: true };
+});
+
+
+ipcMain.handle('clipboard:copy', (_event, { text } = {}) => {
+  clipboard.writeText(String(text ?? '').slice(0, 200000));
+  return { ok: true };
+});
+
+// Only called from an explicit "read clipboard" button click in the UI.
+ipcMain.handle('clipboard:read', () => ({ text: clipboard.readText().slice(0, 200000) }));
+
+// --- Admin AI console -----------------------------------------------------
+// API calls happen only in the main process. The key is decrypted here and
+// used solely for the Authorization header; it never returns to the renderer.
+
+async function resolveAiConfig(payload = {}) {
+  const store = getSecretStore();
+  const status = await store.getStatus();
+  const baseUrl = AdminAI.normalizeBaseUrl(payload.baseUrl || status.baseUrl || '');
+  const model = String(payload.model || status.model || '').trim().slice(0, 200);
+  const apiKey = typeof payload.apiKey === 'string' && payload.apiKey.trim()
+    ? payload.apiKey.trim()
+    : await store.getApiKey();
+  return { baseUrl, model, apiKey };
+}
+
+ipcMain.handle('ai:get-settings', async () => getSecretStore().getStatus());
+
+ipcMain.handle('ai:save-settings', async (_event, payload = {}) => {
+  const baseUrl = payload.baseUrl ? AdminAI.normalizeBaseUrl(payload.baseUrl) : '';
+  return getSecretStore().saveSettings({
+    baseUrl,
+    model: String(payload.model || '').trim().slice(0, 200),
+    apiKey: typeof payload.apiKey === 'string' ? payload.apiKey : undefined,
+    clearKey: Boolean(payload.clearKey),
+  });
+});
+
+ipcMain.handle('ai:test-connection', async (_event, payload = {}) => {
+  const config = await resolveAiConfig(payload);
+  if (!config.baseUrl || !config.model) throw new Error('请先填写 Base URL 和模型名');
+  const result = await AdminAI.callChatCompletion({
+    ...config,
+    messages: [
+      { role: 'system', content: 'Reply with the single word: ok' },
+      { role: 'user', content: 'ping' },
+    ],
+    maxTokens: 8,
+    timeoutMs: 30000,
+  });
+  return { ok: true, model: result.model, reply: result.content.slice(0, 80) };
+});
+
+ipcMain.handle('ai:chat', async (_event, payload = {}) => {
+  const instruction = String(payload.instruction || '').trim().slice(0, 2000);
+  if (!instruction) throw new Error('指令不能为空');
+  const config = await resolveAiConfig({});
+  if (!config.baseUrl || !config.model) {
+    throw new Error('尚未配置 Admin AI 的 Base URL / 模型名');
+  }
+  const context = AdminAI.stripSecrets(payload.context || {});
+  if (JSON.stringify(context).length > 120000) throw new Error('上下文过大，已拒绝发送');
+  const history = Array.isArray(payload.history) ? payload.history.slice(-8) : [];
+  const result = await AdminAI.callChatCompletion({
+    ...config,
+    messages: AdminAI.buildChatMessages({ instruction, context, history }),
+    timeoutMs: 90000,
+  });
+  const accounts = Array.isArray(payload.accounts) ? payload.accounts.slice(0, 200) : [];
+  const parsed = AdminAI.parseModelPlan(result.content, accounts);
+  return { ...parsed, usage: result.usage || null };
+});
+
+ipcMain.handle('ai:generate-drafts', async (_event, payload = {}) => {
+  const tasks = Array.isArray(payload.tasks) ? payload.tasks.slice(0, 100) : [];
+  if (!tasks.length) return { drafts: [] };
+  const config = await resolveAiConfig({});
+  if (!config.baseUrl || !config.model) {
+    throw new Error('尚未配置 Admin AI 的 Base URL / 模型名，无法生成文案草稿');
+  }
+  const context = AdminAI.stripSecrets(payload.context || {});
+  const result = await AdminAI.callChatCompletion({
+    ...config,
+    messages: AdminAI.buildDraftMessages({ context, tasks }),
+    timeoutMs: 180000,
+  });
+  return { drafts: AdminAI.parseDrafts(result.content, tasks), usage: result.usage || null };
+});
+
+// --- Unofficial gateway-protocol route (experimental, opt-in) --------------
+// All gateway traffic is loopback-only. Keys are decrypted in main and used
+// solely for the Authorization header; cookie values never leave main.
+
+function assertGatewayOwner(owner) {
+  const text = String(owner ?? '').trim();
+  if (text !== 'admin' && !/^\d+$/.test(text)) throw new Error('网关归属无效');
+  return text;
+}
+
+async function resolveGatewayConfig(owner, payload = {}) {
+  const store = getGatewayStore();
+  const status = await store.getStatus(owner);
+  const baseUrl = Gateway.normalizeGatewayBaseUrl(payload.baseUrl || status.baseUrl);
+  const model = String(payload.model || status.model || 'muse').trim().slice(0, 120) || 'muse';
+  const apiKey = typeof payload.apiKey === 'string' && payload.apiKey.trim()
+    ? payload.apiKey.trim()
+    : await store.getApiKey(owner);
+  return { baseUrl, model, apiKey };
+}
+
+ipcMain.handle('gateway:get-status', async (_event, { owner } = {}) => {
+  const safeOwner = assertGatewayOwner(owner);
+  const store = getGatewayStore();
+  const manager = getGatewayManager();
+  const [settings, cookie, python] = await Promise.all([
+    store.getStatus(safeOwner),
+    manager.cookieMeta(safeOwner),
+    manager.detectPython(),
+  ]);
+  return {
+    settings,
+    cookie,
+    sidecar: manager.status(safeOwner),
+    runtime: {
+      sourceReady: manager.sourceReady(),
+      venvReady: manager.venvReady(),
+      pythonVersion: python?.version || '',
+    },
+    limiter: gatewaySendLimiter.stats(),
+  };
+});
+
+ipcMain.handle('gateway:save-settings', async (_event, payload = {}) => {
+  const owner = assertGatewayOwner(payload.owner);
+  return getGatewayStore().saveSettings(owner, {
+    baseUrl: payload.baseUrl,
+    model: payload.model,
+    apiKey: typeof payload.apiKey === 'string' ? payload.apiKey : undefined,
+    clearKey: Boolean(payload.clearKey),
+  });
+});
+
+ipcMain.handle('gateway:health', async (_event, payload = {}) => {
+  const owner = assertGatewayOwner(payload.owner);
+  const config = await resolveGatewayConfig(owner, payload);
+  const [health, models] = await Promise.all([
+    Gateway.gatewayHealth(config),
+    Gateway.gatewayModels(config).catch(() => ({ models: [] })),
+  ]);
+  return { ok: true, baseUrl: config.baseUrl, models: models.models, health: health.health };
+});
+
+ipcMain.handle('gateway:test-chat', async (_event, payload = {}) => {
+  const owner = assertGatewayOwner(payload.owner);
+  const config = await resolveGatewayConfig(owner, payload);
+  if (!config.apiKey) throw new Error('尚未保存该账号的网关 API Key（启动托管网关时会自动生成）');
+  const result = await gatewaySendLimiter.run(() => Gateway.gatewayChat({
+    ...config,
+    messages: [{ role: 'user', content: '请只回复两个字：正常' }],
+    timeoutMs: 120000,
+  }));
+  const classified = Gateway.classifyGatewayReply(result);
+  return { ok: classified.kind === 'ok', reply: result.content.slice(0, 200), ...classified };
+});
+
+ipcMain.handle('gateway:admin-dispatch', async (_event, payload = {}) => {
+  const instruction = String(payload.instruction || '').trim().slice(0, 2000);
+  if (!instruction) throw new Error('指令不能为空');
+  const config = await resolveGatewayConfig('admin', payload);
+  if (!config.apiKey) throw new Error('Admin 网关尚未配置 API Key：先启用并启动 Admin 网关，或手动填写网关 Key');
+  const context = AdminAI.stripSecrets(payload.context || {});
+  if (JSON.stringify(context).length > 120000) throw new Error('上下文过大，已拒绝发送');
+  const history = Array.isArray(payload.history) ? payload.history.slice(-8) : [];
+  const { result } = await Gateway.withGatewayBackoff(() => gatewaySendLimiter.run(() => Gateway.gatewayChat({
+    ...config,
+    messages: Gateway.buildGatewayDispatchMessages({ instruction, context, history }),
+    timeoutMs: 300000,
+  })));
+  const classified = Gateway.classifyGatewayReply(result);
+  if (classified.kind === 'needs-human') {
+    return { reply: classified.reason, plan: null, warnings: [classified.reason] };
+  }
+  const accounts = Array.isArray(payload.accounts) ? payload.accounts.slice(0, 200) : [];
+  return Gateway.parseGatewayPlan(result.content, accounts);
+});
+
+ipcMain.handle('gateway:send-task', async (_event, payload = {}) => {
+  const owner = assertGatewayOwner(payload.owner);
+  if (owner === 'admin') throw new Error('Admin 不参与推广广播，子任务只能发给顶层账号的网关');
+  const task = payload.task && typeof payload.task === 'object' ? payload.task : null;
+  if (!task) throw new Error('缺少子任务内容');
+  const config = await resolveGatewayConfig(owner, payload);
+  if (!config.apiKey) throw new Error('该账号网关尚未配置 API Key：先启用并启动网关，或手动填写网关 Key');
+  const message = Gateway.buildTaskMessage(AdminAI.stripSecrets(task));
+  try {
+    const { result, attempts } = await Gateway.withGatewayBackoff(() => gatewaySendLimiter.run(() => Gateway.gatewayChat({
+      ...config,
+      messages: [{ role: 'user', content: message }],
+      timeoutMs: 300000,
+    })));
+    const classified = Gateway.classifyGatewayReply(result);
+    if (classified.kind === 'needs-human') {
+      return { status: '需人工处理', reply: result.content.slice(0, 12000), error: classified.reason, attempts };
+    }
+    if (classified.kind === 'empty') {
+      return { status: '发送失败', reply: '', error: classified.reason, attempts };
+    }
+    return { status: '已回复', reply: result.content.slice(0, 12000), error: '', attempts };
+  } catch (error) {
+    return {
+      status: '发送失败',
+      reply: '',
+      error: Gateway.redactSecrets(String(error?.message || '网关发送失败'), [config.apiKey]).slice(0, 1000),
+      attempts: Gateway.isRetryableGatewayError(error) ? 2 : 1,
+    };
+  }
+});
+
+function museDomainCookies(cookies) {
+  return (cookies || []).filter((cookie) => {
+    const domain = String(cookie.domain || '').replace(/^\./, '').toLowerCase();
+    return domain === 'muse.ai' || domain.endsWith('.muse.ai')
+      || domain === 'hatch.metaaivm.com' || domain.endsWith('.metaaivm.com');
+  });
+}
+
+ipcMain.handle('gateway:cookie-export-partition', async (_event, { owner, partition } = {}) => {
+  const safeOwner = assertGatewayOwner(owner);
+  assertImportPartition(partition);
+  const ses = session.fromPartition(partition);
+  const all = await ses.cookies.get({});
+  const museCookies = museDomainCookies(all).map((cookie) => ({
+    name: cookie.name,
+    value: cookie.value,
+    domain: cookie.domain || 'muse.ai',
+    path: cookie.path || '/',
+    secure: Boolean(cookie.secure),
+    httpOnly: Boolean(cookie.httpOnly),
+    expirationDate: cookie.expirationDate,
+  }));
+  if (!museCookies.length) {
+    throw new Error('该分区里没有 muse.ai 登录 Cookie：先在该账号窗口登录 Muse，再导出到网关');
+  }
+  const meta = await getGatewayManager().writeCookieFile(safeOwner, museCookies);
+  return { ok: true, cookie: meta };
+});
+
+ipcMain.handle('gateway:cookie-import-file', async (_event, { owner } = {}) => {
+  const safeOwner = assertGatewayOwner(owner);
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: '选择该账号的 muse.ai Cookie 文件（Netscape cookies.txt）',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Cookie 文件', extensions: ['txt', 'json'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled || !result.filePaths.length) return { canceled: true };
+  const filePath = result.filePaths[0];
+  const stat = await fs.stat(filePath);
+  if (stat.size > 5 * 1024 * 1024) throw new Error('Cookie 文件过大（超过 5 MB），已拒绝');
+  const parsed = parseCookieFile(await fs.readFile(filePath, 'utf8'));
+  const museCookies = museDomainCookies(parsed.cookies.map((cookie) => ({
+    name: cookie.name,
+    value: cookie.value,
+    domain: cookie.domain || new URL(cookie.url).hostname,
+    path: cookie.path,
+    secure: cookie.secure,
+    httpOnly: cookie.httpOnly,
+    expirationDate: cookie.expirationDate,
+  })));
+  if (!museCookies.length) {
+    throw new Error('文件里没有 muse.ai 域名的 Cookie，已拒绝写入网关（只接受该账号本人的 muse.ai 登录 Cookie）');
+  }
+  const meta = await getGatewayManager().writeCookieFile(safeOwner, museCookies);
+  return { canceled: false, ok: true, cookie: meta, fileName: path.basename(filePath) };
+});
+
+ipcMain.handle('gateway:delete-credentials', async (_event, { owner } = {}) => {
+  const safeOwner = assertGatewayOwner(owner);
+  const cookie = await getGatewayManager().deleteCredentials(safeOwner);
+  await getGatewayStore().clearOwner(safeOwner);
+  return { ok: true, cookie };
+});
+
+ipcMain.handle('gateway:install-runtime', async () => {
+  const logs = [];
+  const result = await getGatewayManager().installRuntime((line) => logs.push(line));
+  return { ...result, logs };
+});
+
+ipcMain.handle('gateway:sidecar-start', async (_event, payload = {}) => {
+  const owner = assertGatewayOwner(payload.owner);
+  const config = await resolveGatewayConfig(owner, payload);
+  const port = Gateway.gatewayPort(config.baseUrl);
+  const result = await getGatewayManager().start(owner, { port });
+  // Wait briefly for health so the UI can report a real state.
+  let healthy = false;
+  for (let i = 0; i < 10 && !healthy; i += 1) {
+    try {
+      const key = await getGatewayStore().getApiKey(owner);
+      await Gateway.gatewayHealth({ baseUrl: config.baseUrl, apiKey: key });
+      healthy = true;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+  }
+  return { ...result, healthy, baseUrl: config.baseUrl };
+});
+
+ipcMain.handle('gateway:sidecar-stop', async (_event, { owner } = {}) => {
+  const safeOwner = assertGatewayOwner(owner);
+  return getGatewayManager().stop(safeOwner);
+});
+
+ipcMain.handle('gateway:generate-script', async (_event, payload = {}) => {
+  const owner = assertGatewayOwner(payload.owner);
+  const config = await resolveGatewayConfig(owner, payload);
+  const result = await getGatewayManager().generateStartScript(owner, { port: Gateway.gatewayPort(config.baseUrl) });
+  return result;
+});
+
+ipcMain.handle('gateway:open-folder', async (_event, { owner } = {}) => {
+  const safeOwner = assertGatewayOwner(owner);
+  const dir = getGatewayManager().ownerDir(safeOwner);
+  await fs.mkdir(dir, { recursive: true });
+  const error = await shell.openPath(dir);
+  if (error) throw new Error(error);
+  return { ok: true };
+});
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('before-quit', () => {
+  if (gatewayManager) gatewayManager.stopAll().catch(() => {});
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

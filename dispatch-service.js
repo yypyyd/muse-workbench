@@ -1,0 +1,184 @@
+'use strict';
+
+/**
+ * Local dispatch service layer (pure logic + validation).
+ *
+ * This is the single entry point for dispatch operations, shared by:
+ * - the Admin AI API console,
+ * - the Admin Muse bridge import,
+ * - manual broadcast dispatch,
+ * and, in a a future version, an MCP server that lets the Admin Muse call
+ * these tools through a custom connector. Keeping validation here means
+ * every caller gets the same account/platform checks.
+ *
+ * Functions operate on the in-memory workbench state object; persistence
+ * and UI remain the caller's job. No credentials are read or returned.
+ */
+
+(() => {
+  const AdminAI = typeof module !== 'undefined' && module.exports
+    ? require('./admin-ai')
+    : window.AdminAI;
+
+  const TASK_STATUSES = ['待派发', '待注册', '待确认', '待发布', '已发布', '失败/暂停'];
+
+  function listAccounts(state) {
+    return (Array.isArray(state?.accounts) ? state.accounts : []).map((account) => ({
+      id: account.id,
+      name: account.name,
+      role: account.role,
+      persona: account.persona,
+      emailAlias: account.emailAlias,
+      dailyLimit: account.dailyLimit,
+      loginStatus: account.loginStatus,
+      platforms: (account.platforms || []).map((platform) => ({
+        id: platform.id,
+        name: platform.name,
+        url: platform.url,
+        handle: platform.handle,
+        regStatus: platform.regStatus,
+      })),
+    }));
+  }
+
+  function getLibrary(state) {
+    return { ...(state?.settings || {}) };
+  }
+
+  function listQueue(state, { status, limit = 100, includeDraft = false } = {}) {
+    const tasks = (Array.isArray(state?.tasks) ? state.tasks : [])
+      .filter((task) => !status || status === '全部' || task.status === status)
+      .slice(0, Math.max(0, limit));
+    return tasks.map((task) => ({
+      id: task.id,
+      batchId: task.batchId,
+      goal: task.goal,
+      accountId: task.accountId,
+      accountName: task.accountName,
+      platformId: task.platformId,
+      platformName: task.platformName,
+      angle: task.angle,
+      status: task.status,
+      publishedUrl: task.publishedUrl,
+      failureReason: task.failureReason,
+      source: task.source || 'manual',
+      createdAt: task.createdAt,
+      ...(includeDraft ? { draftContent: task.draftContent || '' } : {}),
+    }));
+  }
+
+  /** Sanitized context for Admin AI / bridge / future MCP tools. */
+  function getAdminContext(state) {
+    return AdminAI.buildContext(state);
+  }
+
+  /** Validate a proposed dispatch action without creating anything. */
+  function previewDispatch(state, action) {
+    return AdminAI.validateDispatchAction(action, state?.accounts || []);
+  }
+
+  function planToAction(plan) {
+    return {
+      type: 'create_dispatch',
+      goal: plan.goal,
+      detail: plan.detail || '',
+      accountScope: 'selected',
+      accountIds: plan.accountIds || [...new Set((plan.rows || []).map((row) => row.accountId))],
+      platforms: plan.platforms || [...new Set((plan.rows || []).map((row) => row.platformName))],
+      generateDrafts: plan.generateDrafts,
+      angles: (plan.rows || []).map((row) => ({
+        accountId: row.accountId, platform: row.platformName, angle: row.angle,
+      })),
+      drafts: (plan.rows || [])
+        .filter((row) => row.draftContent)
+        .map((row) => ({ accountId: row.accountId, platform: row.platformName, content: row.draftContent })),
+    };
+  }
+
+  /**
+   * Create dispatch tasks in state after re-validating the plan/action
+   * against current accounts and platforms. Returns { tasks, warnings }.
+   * Throws when nothing valid can be created.
+   */
+  function createDispatch(state, { plan, action, source = 'manual', allocId, buildInstruction } = {}) {
+    if (!state || typeof state !== 'object') throw new Error('工作台状态无效');
+    const rawAction = action || (plan ? planToAction(plan) : null);
+    if (!rawAction) throw new Error('缺少派单计划');
+    const { plan: validated, warnings } = previewDispatch(state, rawAction);
+    if (!validated || !validated.rows.length) {
+      throw new Error(warnings.join(' ') || '派单计划未通过校验，没有创建任务');
+    }
+    const batchId = state.nextBatchId || 1;
+    state.nextBatchId = batchId + 1;
+    const tasks = AdminAI.buildTasksFromPlan({
+      plan: validated,
+      accounts: state.accounts,
+      batchId,
+      allocId,
+      buildInstruction,
+      settings: state.settings,
+      source,
+    });
+    state.tasks = Array.isArray(state.tasks) ? state.tasks : [];
+    state.tasks.unshift(...tasks);
+    return { tasks, warnings, plan: validated };
+  }
+
+  /** Update one queue task with field validation. Returns the task. */
+  function updateTask(state, taskId, patch = {}) {
+    const task = (state?.tasks || []).find((item) => item.id === Number(taskId));
+    if (!task) throw new Error('任务不存在');
+    if (patch.status !== undefined) {
+      if (!TASK_STATUSES.includes(patch.status)) throw new Error(`未知任务状态：${patch.status}`);
+      task.status = patch.status;
+    }
+    if (patch.publishedUrl !== undefined) {
+      const url = String(patch.publishedUrl || '').trim();
+      if (url) {
+        let parsed;
+        try { parsed = new URL(url); } catch { throw new Error('发布链接格式不正确'); }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error('发布链接只支持 http/https');
+        }
+      }
+      task.publishedUrl = url;
+    }
+    if (patch.failureReason !== undefined) {
+      task.failureReason = String(patch.failureReason || '').slice(0, 1000);
+    }
+    if (patch.draftContent !== undefined) {
+      task.draftContent = String(patch.draftContent || '').slice(0, 12000);
+    }
+    if (patch.gateway !== undefined) {
+      const gw = patch.gateway && typeof patch.gateway === 'object' ? patch.gateway : {};
+      const statuses = ['未发送', '发送中', '已回复', '需人工处理', '发送失败'];
+      task.gateway = {
+        status: statuses.includes(gw.status) ? gw.status : '未发送',
+        reply: String(gw.reply || '').slice(0, 12000),
+        error: String(gw.error || '').slice(0, 1000),
+        sentAt: String(gw.sentAt || ''),
+        repliedAt: String(gw.repliedAt || ''),
+        attempts: Math.max(0, Number(gw.attempts) || 0),
+      };
+    }
+    return task;
+  }
+
+  const api = {
+    TASK_STATUSES,
+    listAccounts,
+    getLibrary,
+    listQueue,
+    getAdminContext,
+    previewDispatch,
+    createDispatch,
+    updateTask,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+  if (typeof window !== 'undefined') {
+    window.DispatchService = api;
+  }
+})();

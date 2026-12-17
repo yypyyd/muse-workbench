@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Muse 工作台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">M</div>
+      <div>
+        <h1>Muse 工作台</h1>
+        <p>Admin 管理 · 多个顶层账号 · 每账号单窗口嵌入浏览器</p>
+      </div>
+    </div>
+    <div class="top-stats" id="topStats"></div>
+    <nav class="top-actions" aria-label="工作台面板">
+      <button class="btn" data-panel="overview">总览</button>
+      <button class="btn primary" data-panel="adminAi">Admin AI 控制台</button>
+      <button class="btn" data-panel="gateway">网关实验</button>
+      <button class="btn" data-panel="dispatch">一键广播派单</button>
+      <button class="btn" data-panel="queue">发布队列 <span class="badge" id="queueBadge">0</span></button>
+      <button class="btn" data-panel="library">资料库</button>
+      <button class="btn" data-panel="conversion">转化记录</button>
+      <button class="btn" data-panel="settings">账号设置</button>
+    </nav>
+  </header>
+
+  <div class="boundary">
+    边界：Admin AI 是工作台内置助手；「网关实验」是非官方协议路线，默认关闭、逐账号确认风险后启用，只连本机 loopback。发布前请确认最终文案；不绕过手机号/人机验证，不做指纹伪装。
+  </div>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div>
+          <h2>Admin 与顶层账号</h2>
+          <p>Admin 管理工作台 · 点「+ 新增 Muse」导入 Cookie 后才出现窗口</p>
+        </div>
+        <button class="btn small primary" id="addAccountBtn">+ 新增 Muse</button>
+      </div>
+      <div id="accountTree" class="account-tree"></div>
+      <div class="sidebar-foot" id="dataPathText">数据保存在本机 userData</div>
+    </aside>
+
+    <section class="workspace">
+      <div class="workspace-head">
+        <div class="current-info" id="currentInfo"></div>
+      </div>
+
+      <div class="platform-row" id="platformRow"></div>
+
+      <div class="browser-toolbar">
+        <button class="icon-btn" id="backBtn" title="后退">←</button>
+        <button class="icon-btn" id="forwardBtn" title="前进">→</button>
+        <button class="icon-btn" id="reloadBtn" title="刷新">↻</button>
+        <input id="addressInput" class="address" type="text" spellcheck="false" placeholder="输入网址后按回车，在当前 Admin / 账号的嵌入浏览器中打开">
+        <button class="btn small" id="goBtn">打开</button>
+        <button class="btn small" id="externalBtn">外部浏览器</button>
+        <button class="btn small" id="forceReloadBtn" title="清 HTTP 缓存并强制重载（不清除登录状态）">清缓存重载</button>
+        <button class="btn small danger-outline" id="closeViewBtn">关闭当前窗口释放内存</button>
+      </div>
+
+      <div class="browser-stage" id="browserStage">
+        <div class="stage-placeholder" id="stagePlaceholder">
+          <h3>还没有 Muse 窗口</h3>
+          <p>全新工作台只有 Admin。点击左上角「+ 新增 Muse」选择并导入 Cookie，导入成功后才会出现这个 Muse 的账号卡片和单窗口（独立分区）；取消或导入失败不会创建账号。</p>
+        </div>
+      </div>
+      <div class="statusbar" id="statusBar">就绪</div>
+    </section>
+  </main>
+
+  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+  <aside class="drawer hidden" id="drawer" aria-label="工作台面板">
+    <div class="drawer-head">
+      <div>
+        <h2 id="drawerTitle">面板</h2>
+        <p id="drawerSubtitle"></p>
+      </div>
+      <button class="icon-btn" id="closeDrawerBtn" title="关闭">×</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </aside>
+
+  <div class="modal-backdrop hidden" id="cookieModalBackdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cookieModalTitle">
+      <h2 id="cookieModalTitle">确认导入 Cookie</h2>
+      <div id="cookieModalBody" class="modal-body"></div>
+      <div class="actions">
+        <button class="btn primary" id="cookieConfirmBtn">确认导入到此分区</button>
+        <button class="btn" id="cookieCancelBtn">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="../state.js"></script>
+  <script src="../admin-ai.js"></script>
+  <script src="../dispatch-service.js"></script>
+  <script src="../gateway.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+{
+  "author": "Kevin",
+  "build": {
+    "appId": "ai.muse.desktop-workbench",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "cookies.js",
+      "state.js",
+      "admin-ai.js",
+      "secret-store.js",
+      "dispatch-service.js",
+      "gateway.js",
+      "gateway-store.js",
+      "gateway-manager.js",
+      "renderer/**",
+      "package.json"
+    ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "oneClick": false,
+      "shortcutName": "Muse 工作台"
+    },
+    "productName": "Muse 工作台",
+    "win": {
+      "artifactName": "Muse-Workbench-${version}-win-${arch}.${ext}",
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        },
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "zip"
+        }
+      ]
+    },
+    "extraResources": [
+      {
+        "from": "gateway",
+        "to": "gateway",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
+  },
+  "description": "Windows desktop workbench: Admin AI console, optional unofficial gateway experiment, multiple top-level Muse accounts each with a single embedded isolated browser window",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "license": "UNLICENSED",
+  "main": "main.js",
+  "name": "muse-desktop-workbench",
+  "private": true,
+  "scripts": {
+    "check": "node --check main.js && node --check preload.js && node --check cookies.js && node --check state.js && node --check admin-ai.js && node --check secret-store.js && node --check dispatch-service.js && node --check gateway.js && node --check gateway-store.js && node --check gateway-manager.js && node --check renderer/app.js && node --check test/state.test.js && node --check test/admin-ai.test.js && node --check test/dispatch-service.test.js && node --check test/gateway.test.js && node --check test/cookies.test.js && node --check preview/verify-preview.js",
+    "dist:win": "electron-builder --win nsis zip --x64",
+    "dist:win:nsis": "electron-builder --win nsis --x64",
+    "dist:win:zip": "electron-builder --win zip --x64",
+    "smoke": "MUSE_WORKBENCH_SMOKE=1 electron --no-sandbox .",
+    "start": "electron .",
+    "test": "node test/state.test.js && node test/admin-ai.test.js && node test/dispatch-service.test.js && node test/gateway.test.js && node test/cookies.test.js"
+  },
+  "version": "0.4.2"
+}

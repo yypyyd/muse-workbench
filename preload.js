@@ -1,0 +1,50 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('workbench', {
+  loadData: () => ipcRenderer.invoke('data:load'),
+  saveData: (state) => ipcRenderer.invoke('data:save', state),
+  dataPath: () => ipcRenderer.invoke('data:path'),
+  showBrowser: (layout) => ipcRenderer.invoke('browser:show', layout),
+  hideBrowser: () => ipcRenderer.invoke('browser:hide'),
+  navigateBrowser: (payload) => ipcRenderer.invoke('browser:navigate', payload),
+  browserAction: (payload) => ipcRenderer.invoke('browser:action', payload),
+  closeBrowser: (key) => ipcRenderer.invoke('browser:close', { key }),
+  clearPartition: (partition) => ipcRenderer.invoke('browser:clear-partition', { partition }),
+  openExternal: (url) => ipcRenderer.invoke('browser:open-external', { url }),
+  previewCookieImport: (payload) => ipcRenderer.invoke('cookies:preview-import', payload),
+  confirmCookieImport: (importId) => ipcRenderer.invoke('cookies:confirm-import', { importId }),
+  cancelCookieImport: (importId) => ipcRenderer.invoke('cookies:cancel-import', { importId }),
+  copyText: (text) => ipcRenderer.invoke('clipboard:copy', { text }),
+  readClipboard: () => ipcRenderer.invoke('clipboard:read'),
+  aiGetSettings: () => ipcRenderer.invoke('ai:get-settings'),
+  aiSaveSettings: (payload) => ipcRenderer.invoke('ai:save-settings', payload),
+  aiTestConnection: (payload) => ipcRenderer.invoke('ai:test-connection', payload),
+  aiChat: (payload) => ipcRenderer.invoke('ai:chat', payload),
+  aiGenerateDrafts: (payload) => ipcRenderer.invoke('ai:generate-drafts', payload),
+  gatewayGetStatus: (owner) => ipcRenderer.invoke('gateway:get-status', { owner }),
+  gatewaySaveSettings: (payload) => ipcRenderer.invoke('gateway:save-settings', payload),
+  gatewayHealth: (payload) => ipcRenderer.invoke('gateway:health', payload),
+  gatewayTestChat: (payload) => ipcRenderer.invoke('gateway:test-chat', payload),
+  gatewayAdminDispatch: (payload) => ipcRenderer.invoke('gateway:admin-dispatch', payload),
+  gatewaySendTask: (payload) => ipcRenderer.invoke('gateway:send-task', payload),
+  gatewayCookieExport: (payload) => ipcRenderer.invoke('gateway:cookie-export-partition', payload),
+  gatewayCookieImport: (owner) => ipcRenderer.invoke('gateway:cookie-import-file', { owner }),
+  gatewayDeleteCredentials: (owner) => ipcRenderer.invoke('gateway:delete-credentials', { owner }),
+  gatewayInstallRuntime: () => ipcRenderer.invoke('gateway:install-runtime'),
+  gatewaySidecarStart: (payload) => ipcRenderer.invoke('gateway:sidecar-start', payload),
+  gatewaySidecarStop: (owner) => ipcRenderer.invoke('gateway:sidecar-stop', { owner }),
+  gatewayGenerateScript: (payload) => ipcRenderer.invoke('gateway:generate-script', payload),
+  gatewayOpenFolder: (owner) => ipcRenderer.invoke('gateway:open-folder', { owner }),
+  onBrowserState: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('browser:state', listener);
+    return () => ipcRenderer.removeListener('browser:state', listener);
+  },
+  onBrowserLoadError: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('browser:load-error', listener);
+    return () => ipcRenderer.removeListener('browser:load-error', listener);
+  },
+});
