@@ -294,24 +294,60 @@ ${EXECUTION_RULES}
   }
 
   /**
-   * The handbook a promotion account should receive: the cached custom
-   * AGENTS.md when one is loaded, otherwise the built-in generated handbook.
-   * Admin and 工匠 never use the custom source (Admin needs the built-in
-   * dispatch JSON instructions).
+   * Combine the generated built-in handbook with the cached custom AGENTS.md
+   * so both stay in effect. The custom link wins when the two conflict.
+   * A configured-but-uncached source is reported as 'missing' so callers do
+   * not silently send only the built-in handbook.
    */
-  function resolveAccountHandbook({ account, settings } = {}) {
-    const custom = hasCustomHandbook(settings) ? String(settings.handbookSourceText) : '';
-    const text = custom || buildAccountHandbook({ account, settings });
-    const sourceConfigured = Boolean(String(settings?.handbookSourceUrl || '').trim());
+  function mergeWithCustomHandbook(builtin, settings) {
+    const base = String(builtin || '').trim();
+    const custom = hasCustomHandbook(settings) ? String(settings.handbookSourceText).trim() : '';
+    if (!custom) {
+      return {
+        text: base,
+        source: String(settings?.handbookSourceUrl || '').trim() ? 'missing' : 'builtin',
+      };
+    }
     return {
-      text,
-      hash: handbookHash(text),
-      // 'missing' means a custom source is configured but has not been
-      // fetched yet: callers must not overwrite AGENTS.md with the built-in
-      // handbook in that state.
-      source: custom ? 'custom' : (sourceConfigured ? 'missing' : 'builtin'),
-      sourceUrl: custom ? String(settings?.handbookSourceUrl || '') : '',
+      text: `${base}
+
+---
+
+以下为自定义 AGENTS.md 的链接内容，与上面的内置工作手册同时生效：
+
+${custom}
+
+---
+
+## 冲突规则
+- 以上两部分同时生效：内置工作手册负责工作台角色、资料库与任务流程；自定义 AGENTS.md 提供额外规则。
+- 两者冲突时，以自定义 AGENTS.md 为准；若用户针对当前任务另有明确指令，以用户最新指令为准。`,
+      source: 'merged',
     };
+  }
+
+  function resolveHandbook({ kind = 'account', account, settings, accounts } = {}) {
+    const builtin = kind === 'admin'
+      ? buildAdminHandbook({ settings, accounts })
+      : kind === 'dev'
+        ? buildDevHandbook()
+        : buildAccountHandbook({ account, settings });
+    const merged = mergeWithCustomHandbook(builtin, settings);
+    let source = merged.source;
+    // Admin/工匠 keep working with the built-in handbook when the custom
+    // source is temporarily unavailable; promotion accounts flag 'missing'
+    // so an import never overwrites their AGENTS.md with the built-in only.
+    if ((kind === 'admin' || kind === 'dev') && source === 'missing') source = 'builtin';
+    return {
+      text: merged.text,
+      source,
+      hash: handbookHash(merged.text),
+      sourceUrl: source === 'merged' ? String(settings?.handbookSourceUrl || '') : '',
+    };
+  }
+
+  function resolveAccountHandbook({ account, settings } = {}) {
+    return resolveHandbook({ kind: 'account', account, settings });
   }
 
   /** Message sent into a Muse chat so it persists the handbook. */
@@ -332,6 +368,8 @@ ${handbook}`;
     resolveHandbookSourceUrl,
     fetchHandbookSource,
     hasCustomHandbook,
+    mergeWithCustomHandbook,
+    resolveHandbook,
     resolveAccountHandbook,
     libraryLines,
     buildAccountHandbook,

@@ -877,20 +877,22 @@ function handbookOwnerName(kind) {
   return owner ? owner.name : '';
 }
 
-function handbookText(kind) {
+function handbookBook(kind) {
   const HB = window.Handbook;
-  if (kind === 'admin') return HB.buildAdminHandbook({ settings: state.settings, accounts: state.accounts });
-  if (kind === 'dev') return HB.buildDevHandbook();
-  const account = handbookOwner(kind);
-  return account ? HB.resolveAccountHandbook({ account, settings: state.settings }).text : '';
+  const owner = handbookOwner(kind);
+  if (!owner) return { text: '', hash: '', source: 'builtin', sourceUrl: '' };
+  if (kind === 'admin') return HB.resolveHandbook({ kind: 'admin', settings: state.settings, accounts: state.accounts });
+  if (kind === 'dev') return HB.resolveHandbook({ kind: 'dev', settings: state.settings });
+  return HB.resolveAccountHandbook({ account: owner, settings: state.settings });
+}
+
+function handbookText(kind) {
+  return handbookBook(kind).text;
 }
 
 function handbookSourceName(kind) {
-  if (kind === 'admin' || kind === 'dev') return '内置';
-  const account = handbookOwner(kind);
-  if (!account) return '';
-  const source = window.Handbook.resolveAccountHandbook({ account, settings: state.settings }).source;
-  if (source === 'custom') return '自定义';
+  const source = handbookBook(kind).source;
+  if (source === 'merged') return '内置+链接';
   if (source === 'missing') return '自定义未拉取';
   return '内置';
 }
@@ -972,11 +974,9 @@ function refreshCustomHandbook() {
 function handbookStatus(kind) {
   const owner = handbookOwner(kind);
   if (!owner) return { state: 'unsent', hash: window.Handbook.handbookHash('') };
-  const hash = window.Handbook.handbookHash(handbookText(kind));
-  if (kind !== 'admin' && kind !== 'dev') {
-    const book = window.Handbook.resolveAccountHandbook({ account: owner, settings: state.settings });
-    if (book.source === 'missing') return { state: 'missing', hash: book.hash };
-  }
+  const book = handbookBook(kind);
+  if (book.source === 'missing') return { state: 'missing', hash: book.hash };
+  const hash = book.hash;
   if (!owner.briefSentHash) return { state: 'unsent', hash };
   return { state: owner.briefSentHash === hash ? 'sent' : 'stale', hash };
 }
@@ -992,14 +992,11 @@ function handbookChipText(kind) {
 function markHandbookSent(kind) {
   const owner = handbookOwner(kind);
   if (!owner) return;
-  if (kind !== 'admin' && kind !== 'dev') {
-    const book = window.Handbook.resolveAccountHandbook({ account: owner, settings: state.settings });
-    if (book.source === 'missing') {
-      toast('自定义手册尚未拉取，未标记为已发送');
-      return;
-    }
+  if (handbookBook(kind).source === 'missing') {
+    toast('自定义手册尚未拉取，未标记为已发送');
+    return;
   }
-  owner.briefSentHash = window.Handbook.handbookHash(handbookText(kind));
+  owner.briefSentHash = handbookBook(kind).hash;
   owner.briefSentAt = new Date().toISOString();
   scheduleSave();
   renderAll();
@@ -1027,7 +1024,7 @@ function openHandbookModal(kind) {
   // The embedded browser is a native view above the page: hide it or it
   // covers the modal while the backdrop blocks every workbench control.
   api.hideBrowser().catch(() => {});
-  if (kind !== 'admin' && kind !== 'dev' && String(state.settings.handbookSourceUrl || '').trim()) {
+  if (String(state.settings.handbookSourceUrl || '').trim()) {
     refreshCustomHandbook().then(() => {
       if (handbookKind !== kind) return;
       if (els.handbookModalBackdrop.classList.contains('hidden')) return;
@@ -1066,16 +1063,18 @@ async function sendHandbook(kind) {
   handbookSending = true;
   closeHandbookModal();
   try {
-    if (kind !== 'admin' && kind !== 'dev') {
-      const url = String(state.settings.handbookSourceUrl || '').trim();
-      if (url) {
-        const fetched = await refreshCustomHandbook();
-        const cached = String(state.settings.handbookSourceText || '').trim();
-        if (!fetched.ok && !cached) {
+    const url = String(state.settings.handbookSourceUrl || '').trim();
+    if (url) {
+      const fetched = await refreshCustomHandbook();
+      const cached = String(state.settings.handbookSourceText || '').trim();
+      if (!fetched.ok && !cached) {
+        if (kind !== 'admin' && kind !== 'dev') {
           toast(`自定义手册拉取失败：${fetched.error || '原因未知'}；未发送，原 AGENTS.md 保持不变`);
           return;
         }
-        if (!fetched.ok) toast(`自定义手册拉取失败（${fetched.error}），使用上次缓存发送`);
+        toast(`自定义手册拉取失败（${fetched.error || '原因未知'}），使用内置手册发送`);
+      } else if (!fetched.ok) {
+        toast(`自定义手册拉取失败（${fetched.error}），使用上次缓存发送`);
       }
     }
     const HB = window.Handbook;

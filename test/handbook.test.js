@@ -99,17 +99,52 @@ assert.equal(Handbook.resolveHandbookSourceUrl('http://127.0.0.1:1234/AGENTS.md'
 assert.equal(Handbook.resolveHandbookSourceUrl('https://user:pass@example.com/AGENTS.md'), '');
 assert.equal(Handbook.resolveHandbookSourceUrl('https://github.com/acme/demo'), '');
 
-// Loaded custom text replaces the generated handbook for promotion accounts.
+// Loaded custom text coexists with the generated handbook; the custom link
+// wins on conflict.
 const customSettings = {
   ...settings,
   handbookSourceUrl: 'https://github.com/acme/demo/blob/main/AGENTS.md',
   handbookSourceText: '# Custom AGENTS\n\nAlways follow this custom rule.',
 };
 const customBook = Handbook.resolveAccountHandbook({ account, settings: customSettings });
-assert.equal(customBook.source, 'custom');
-assert.equal(customBook.text, customSettings.handbookSourceText);
-assert.equal(customBook.hash, Handbook.handbookHash(customSettings.handbookSourceText));
+assert.equal(customBook.source, 'merged');
+assert.ok(customBook.text.includes('# Muse 账号 1 工作手册'));
+assert.ok(customBook.text.includes(customSettings.handbookSourceText));
+assert.ok(customBook.text.includes('两者冲突时，以自定义 AGENTS.md 为准'));
+assert.equal(customBook.hash, Handbook.handbookHash(customBook.text));
 assert.equal(customBook.sourceUrl, customSettings.handbookSourceUrl);
+
+// Admin and 工匠 also merge the custom AGENTS.md when it is loaded.
+const adminMerged = Handbook.resolveHandbook({
+  kind: 'admin',
+  settings: customSettings,
+  accounts: [account],
+});
+assert.equal(adminMerged.source, 'merged');
+assert.ok(adminMerged.text.includes('# Admin 工作手册'));
+assert.ok(adminMerged.text.includes(customSettings.handbookSourceText));
+
+const devMerged = Handbook.resolveHandbook({ kind: 'dev', settings: customSettings });
+assert.equal(devMerged.source, 'merged');
+assert.ok(devMerged.text.includes('# 工匠 工作手册'));
+assert.ok(devMerged.text.includes(customSettings.handbookSourceText));
+
+// If the custom source is unavailable, Admin/工匠 still have the built-in
+// handbook; promotion accounts stay flagged 'missing' to avoid overwriting
+// their AGENTS.md with the built-in only.
+const adminMissing = Handbook.resolveHandbook({
+  kind: 'admin',
+  settings: { ...customSettings, handbookSourceText: '' },
+  accounts: [account],
+});
+assert.equal(adminMissing.source, 'builtin');
+assert.ok(adminMissing.text.includes('# Admin 工作手册'));
+assert.ok(!adminMissing.text.includes('Custom AGENTS'));
+const devMissing = Handbook.resolveHandbook({
+  kind: 'dev',
+  settings: { ...customSettings, handbookSourceText: '' },
+});
+assert.equal(devMissing.source, 'builtin');
 
 // Configured but uncached custom source is flagged 'missing' so callers do
 // not overwrite AGENTS.md with the generated handbook.
