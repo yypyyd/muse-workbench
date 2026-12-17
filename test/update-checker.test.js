@@ -9,6 +9,7 @@ const {
   INSTALL_TIMEOUT_MS,
   buildHeartbeat,
   sendHeartbeat,
+  fetchRemoteHead,
   createUpdateChecker,
 } = require('../update-checker');
 
@@ -43,6 +44,17 @@ async function main() {
   assert.deepEqual(await sendHeartbeat({ fetchFn: fakeFetch, token: 'test-token', heartbeat, mainSha: 'abc1234' }), { ok: true, reason: '' });
   assert.deepEqual(calls.map((c) => c.method), ['GET', 'POST', 'GET', 'PUT']);
   assert.deepEqual(await sendHeartbeat({ fetchFn: fakeFetch, token: '', heartbeat, mainSha: 'abc1234' }), { ok: false, reason: 'no-token' });
+
+  // A rejected token falls back to an unauthenticated check (public repo).
+  const authCalls = [];
+  const flakyAuthFetch = async (url, options = {}) => {
+    authCalls.push(Boolean(options.headers?.Authorization));
+    if (options.headers?.Authorization) return { ok: false, status: 401, json: async () => ({}), headers: { get: () => '' } };
+    return { ok: true, status: 200, json: async () => ({ sha: 'feedface' }), headers: { get: () => 'etag-1' } };
+  };
+  const remote = await fetchRemoteHead(flakyAuthFetch, { token: 'stale-token' });
+  assert.equal(remote.sha, 'feedface');
+  assert.deepEqual(authCalls, [true, false]);
 
   // Checker: clean tree + newer remote -> apply pulls and installs on deps change.
   const gitCalls = [];

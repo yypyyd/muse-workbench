@@ -92,8 +92,16 @@ async function fetchRemoteHead(fetchFn, { token = '', etag = '', lastSha = '' } 
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'muse-workbench-update-check' };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (etag) headers['If-None-Match'] = etag;
-  const response = await fetchFn(`${API_BASE}/commits/main`, { headers });
+  let response = await fetchFn(`${API_BASE}/commits/main`, { headers });
   if (response && response.status === 304) return { sha: lastSha, etag, notModified: true };
+  if (response && (response.status === 401 || response.status === 403) && token) {
+    // A stale or unreadable token must not wedge updates on a public
+    // repo: retry once without credentials.
+    const retryHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'muse-workbench-update-check' };
+    if (etag) retryHeaders['If-None-Match'] = etag;
+    response = await fetchFn(`${API_BASE}/commits/main`, { headers: retryHeaders });
+    if (response && response.status === 304) return { sha: lastSha, etag, notModified: true };
+  }
   if (!response || !response.ok) throw new Error(`remote head check failed: ${response ? response.status : 'no response'}`);
   const data = await response.json();
   let nextEtag = etag;

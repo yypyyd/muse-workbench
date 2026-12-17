@@ -17,30 +17,38 @@ function createSecretStore({ userDataDir, safeStorage }) {
   let memoryKey = '';
   let memoryKeyIsSessionOnly = false;
 
+  // Sync safeStorage first: on Windows the async variants proved
+  // unreliable for round-tripping stored secrets across restarts
+  // (decrypt returned values GitHub rejected). The sync APIs are the
+  // proven path; async stays as a fallback if sync ever disappears.
   async function encryptionAvailable() {
     try {
       if (!safeStorage) return false;
-      if (typeof safeStorage.isAsyncEncryptionAvailable === 'function') {
-        return Boolean(await safeStorage.isAsyncEncryptionAvailable());
+      if (typeof safeStorage.isEncryptionAvailable === 'function') {
+        return Boolean(safeStorage.isEncryptionAvailable());
       }
-      return Boolean(safeStorage.isEncryptionAvailable());
+      return Boolean(await safeStorage.isAsyncEncryptionAvailable());
     } catch {
       return false;
     }
   }
 
   async function encryptText(text) {
-    if (typeof safeStorage.encryptStringAsync === 'function') {
-      return safeStorage.encryptStringAsync(text);
+    if (typeof safeStorage.encryptString === 'function') {
+      return safeStorage.encryptString(text);
     }
-    return safeStorage.encryptString(text);
+    return safeStorage.encryptStringAsync(text);
   }
 
   async function decryptText(buffer) {
-    if (typeof safeStorage.decryptStringAsync === 'function') {
-      return safeStorage.decryptStringAsync(buffer);
+    if (typeof safeStorage.decryptString === 'function') {
+      try {
+        return safeStorage.decryptString(buffer);
+      } catch {
+        if (typeof safeStorage.decryptStringAsync !== 'function') throw new Error('decrypt failed');
+      }
     }
-    return safeStorage.decryptString(buffer);
+    return safeStorage.decryptStringAsync(buffer);
   }
 
   async function readSettingsFile() {
@@ -138,30 +146,38 @@ function createTokenStore({ userDataDir, safeStorage, fileName }) {
   let memoryToken = '';
   let sessionOnly = false;
 
+  // Sync safeStorage first: on Windows the async variants proved
+  // unreliable for round-tripping stored secrets across restarts
+  // (decrypt returned values GitHub rejected). The sync APIs are the
+  // proven path; async stays as a fallback if sync ever disappears.
   async function encryptionAvailable() {
     try {
       if (!safeStorage) return false;
-      if (typeof safeStorage.isAsyncEncryptionAvailable === 'function') {
-        return Boolean(await safeStorage.isAsyncEncryptionAvailable());
+      if (typeof safeStorage.isEncryptionAvailable === 'function') {
+        return Boolean(safeStorage.isEncryptionAvailable());
       }
-      return Boolean(safeStorage.isEncryptionAvailable());
+      return Boolean(await safeStorage.isAsyncEncryptionAvailable());
     } catch {
       return false;
     }
   }
 
   async function encryptText(text) {
-    if (typeof safeStorage.encryptStringAsync === 'function') {
-      return safeStorage.encryptStringAsync(text);
+    if (typeof safeStorage.encryptString === 'function') {
+      return safeStorage.encryptString(text);
     }
-    return safeStorage.encryptString(text);
+    return safeStorage.encryptStringAsync(text);
   }
 
   async function decryptText(buffer) {
-    if (typeof safeStorage.decryptStringAsync === 'function') {
-      return safeStorage.decryptStringAsync(buffer);
+    if (typeof safeStorage.decryptString === 'function') {
+      try {
+        return safeStorage.decryptString(buffer);
+      } catch {
+        if (typeof safeStorage.decryptStringAsync !== 'function') throw new Error('decrypt failed');
+      }
     }
-    return safeStorage.decryptString(buffer);
+    return safeStorage.decryptStringAsync(buffer);
   }
 
   async function readFile() {
