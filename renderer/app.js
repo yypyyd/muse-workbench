@@ -1985,7 +1985,6 @@ function renderAdminAiPanel() {
   });
 
 
-  startAdminReplyWatch();
   const bridgeStatus = (text) => {
     const el = $('#adminBridgeStatus');
     if (el) el.textContent = text;
@@ -2312,12 +2311,7 @@ function startAdminReplyWatch() {
   if (adminReplyWatchTimer) return;
   lastAdminJsonSeen = null;
   adminReplyWatchTimer = setInterval(async () => {
-    if (drawerPanel !== 'adminAi') {
-      clearInterval(adminReplyWatchTimer);
-      adminReplyWatchTimer = null;
-      return;
-    }
-    if (aiBusy || taskDelivering) return;
+    if (aiBusy || taskDelivering || handbookSending) return;
     const result = await api.readChatJson({ key: ADMIN_VIEW_KEY, tabId: activeTab(ADMIN_VIEW_KEY)?.id || '' }).catch(() => null);
     const json = result?.found ? result.json : '';
     if (lastAdminJsonSeen === null) { lastAdminJsonSeen = json; return; }
@@ -2861,6 +2855,7 @@ async function init() {
   ensureSelection();
   bindEvents();
   renderAll();
+  startAdminReplyWatch();
   if (cleanup?.removedAccounts) {
     // Clear the removed placeholders' partitions too (they never logged in,
     // but leave nothing behind), then tell the user what was cleaned.
