@@ -110,7 +110,9 @@ const customBook = Handbook.resolveAccountHandbook({ account, settings: customSe
 assert.equal(customBook.source, 'merged');
 assert.ok(customBook.text.includes('# Muse 账号 1 工作手册'));
 assert.ok(customBook.text.includes(customSettings.handbookSourceText));
-assert.ok(customBook.text.includes('两者冲突时，以自定义 AGENTS.md 为准'));
+assert.ok(customBook.text.endsWith(customSettings.handbookSourceText));
+assert.ok(!customBook.text.includes('## 冲突规则'));
+assert.ok(customBook.text.includes('自定义 AGENTS.md > 内置手册旧约定'));
 assert.equal(customBook.hash, Handbook.handbookHash(customBook.text));
 assert.equal(customBook.sourceUrl, customSettings.handbookSourceUrl);
 
