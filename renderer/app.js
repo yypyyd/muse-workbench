@@ -9,7 +9,6 @@ const isSmoke = new URLSearchParams(location.search).get('smoke') === '1';
 const REG_STATUSES = ['未注册', '待邮箱验证', '已注册', '可发布', '需人工验证'];
 const TASK_STATUSES = ['待派发', '待注册', '待确认', '待发布', '已发布', '失败/暂停'];
 const ACCOUNT_STATUSES = ['待配置', '配置中', '可派单', '暂停'];
-const LOGIN_STATUSES = ['未登录', '已导入 Cookie', '已浏览器登录', '已清除'];
 const MUSE_LOGIN_URL = 'https://muse.ai/';
 const ADMIN_PARTITION = 'persist:muse-admin';
 // 工匠 (workbench developer) is a separate top-level window with its own
@@ -393,7 +392,7 @@ function renderTree() {
         </div>
       </div>
     </section>`).join('')
-    : '<div class="panel-section"><p class="muted">还没有 Muse。点击上方「+ 新增 Muse」并导入 Cookie，导入成功后才会出现账号卡片和它自己的窗口。Admin 仍可管理资料库和队列。</p></div>';
+    : '<div class="panel-section"><p class="muted">还没有 Muse</p></div>';
 
   const devCard = `
     <section class="account-card dev-card ${isDevSelected() ? 'selected' : ''}">
@@ -467,23 +466,10 @@ function loginControlsHtml(ownerLabel) {
   return `
     <button class="platform-btn" id="openMuseLoginBtn">打开 Muse 登录页</button>
     <button class="platform-btn" id="importCookieBtn">导入 Cookie 到${escapeHtml(ownerLabel)}</button>
-    <select class="inline-select" id="loginStatusSelect" style="width:auto" aria-label="登录状态">
-      ${LOGIN_STATUSES.map((status) => `<option>${escapeHtml(status)}</option>`).join('')}
-    </select>
     <button class="platform-btn" id="clearLoginBtn">清除登录状态</button>`;
 }
 
 function bindLoginControls({ partition, key, label, owner, onStatusChanged }) {
-  const select = $('#loginStatusSelect');
-  if (select) {
-    select.value = owner.loginStatus;
-    select.addEventListener('change', (event) => {
-      owner.loginStatus = event.target.value;
-      scheduleSave();
-      renderAll();
-      syncBrowserLayout();
-    });
-  }
   $('#openMuseLoginBtn')?.addEventListener('click', () => openInCurrentView(MUSE_LOGIN_URL, { newTab: true }));
   $('#importCookieBtn')?.addEventListener('click', () => startCookieImport({
     partition,
@@ -511,8 +497,8 @@ function bindLoginControls({ partition, key, label, owner, onStatusChanged }) {
 function renderStagePlaceholder() {
   if (!els.stagePlaceholder) return;
   els.stagePlaceholder.innerHTML = state.accounts.length
-    ? '<h3>嵌入式浏览器区</h3><p>选择左侧 Admin 或 Muse 账号，页面会直接显示在这里。每个 Muse 只有一个嵌入窗口和独立分区，登录状态互不串扰。</p>'
-    : '<h3>还没有 Muse 窗口</h3><p>全新工作台只有 Admin。点击左上角「+ 新增 Muse」选择并导入 Cookie，导入成功后才会出现这个 Muse 的账号卡片和单窗口（独立分区）；取消或导入失败不会创建账号。</p>';
+    ? '<h3>嵌入式浏览器区</h3>'
+    : '<h3>还没有 Muse 窗口</h3>';
 }
 
 function renderWorkspaceHead() {
@@ -521,7 +507,6 @@ function renderWorkspaceHead() {
     els.currentInfo.innerHTML = '<h2>Admin · 工作台管理</h2>';
     els.platformRow.innerHTML = `
       <button class="platform-btn" data-admin-panel="adminAi">🤖 Admin AI 控制台</button>
-      <button class="platform-btn" data-admin-panel="overview">总览</button>
       <button class="platform-btn" data-admin-panel="dispatch">一键广播派单</button>
       <button class="platform-btn" data-admin-panel="queue">发布队列</button>
       <button class="platform-btn" data-admin-panel="library">资料库</button>
@@ -553,14 +538,14 @@ function renderWorkspaceHead() {
 
   const account = currentAccount();
   if (!account) {
-    els.currentInfo.innerHTML = '<h2>还没有 Muse 窗口</h2><p>点击左上角「+ 新增 Muse」导入 Cookie，导入成功后才会出现这个 Muse 账号和它的单窗口（独立分区），负责多个平台。</p>';
+    els.currentInfo.innerHTML = '<h2>还没有 Muse 窗口</h2>';
     els.platformRow.innerHTML = '';
     return;
   }
 
   els.currentInfo.innerHTML = `
     <h2>${escapeHtml(account.name)} · 单窗口</h2>
-    <p>${escapeHtml(account.role)} ｜ ${escapeHtml(account.persona)} ｜ 邮箱别名：${escapeHtml(account.emailAlias)} ｜ 独立浏览器分区：${escapeHtml(partitionFor(account))}</p>`;
+    <p>${escapeHtml(account.role)} ｜ ${escapeHtml(account.emailAlias)}</p>`;
 
   // Platform shortcuts are intentionally not shown in the window header;
   // platform data stays in the background for dispatch/settings/queue.
@@ -866,18 +851,16 @@ function closeDrawer() {
 function renderDrawer() {
   if (!drawerPanel) return;
   const titles = {
-    adminAi: ['Admin AI 控制台', '说一句话派单：先预览计划，你确认后才创建子任务'],
-    gateway: ['网关实验（非官方协议）', '默认关闭 · 逐账号确认风险后启用 · 只连本机 loopback'],
-    overview: ['Admin · 总览', '账号、平台入驻与广播进度'],
-    dispatch: ['Admin · 一键广播派单', '一条目标扇出到全部或选定顶层账号（Admin 不参与）'],
-    queue: ['Admin · 发布队列', '逐条跟踪状态、文案确认与发布链接'],
-    library: ['Admin · 资料库', '所有推广文案的唯一事实来源'],
-    conversion: ['Admin · 转化记录', '每个账号×平台独立邀请链接/码与转化数字'],
-    settings: ['Admin · 账号管理', '编辑 Admin 与当前顶层账号、平台绑定'],
+    adminAi: 'Admin AI 控制台',
+    gateway: '网关实验（非官方协议）',
+    overview: 'Admin · 总览',
+    dispatch: 'Admin · 一键广播派单',
+    queue: 'Admin · 发布队列',
+    library: 'Admin · 资料库',
+    conversion: 'Admin · 转化记录',
+    settings: 'Admin · 账号管理',
   };
-  const [title, subtitle] = titles[drawerPanel] || ['面板', ''];
-  els.drawerTitle.textContent = title;
-  els.drawerSubtitle.textContent = subtitle;
+  els.drawerTitle.textContent = titles[drawerPanel] || '面板';
   if (drawerPanel === 'adminAi') renderAdminAiPanel();
   else if (drawerPanel === 'gateway') renderGatewayPanel();
   else if (drawerPanel === 'overview') renderOverviewPanel();
@@ -899,7 +882,7 @@ function renderOverviewPanel() {
   els.drawerBody.innerHTML = `
     <div class="panel-section">
       <div class="kpi-grid">
-        <div class="kpi"><strong>Admin</strong><span>管理工作台（不参与推广）</span></div>
+        <div class="kpi"><strong>Admin</strong><span>工作台管理</span></div>
         <div class="kpi"><strong>${state.accounts.length}</strong><span>顶层 Muse 账号</span></div>
         <div class="kpi"><strong>${ready}/${rows.length}</strong><span>平台可发布</span></div>
         <div class="kpi"><strong>${published}/${state.tasks.length}</strong><span>子任务已发布</span></div>
@@ -912,7 +895,7 @@ function renderOverviewPanel() {
           <strong>${escapeHtml(account.name)}</strong> · ${escapeHtml(account.role)} ·
           登录 ${escapeHtml(account.loginStatus)} ·
           平台 ${account.platforms.filter((p) => p.regStatus === '可发布').length}/${account.platforms.length} 可发布
-        </p>`).join('') : '<p class="muted small-text">还没有顶层账号。Admin 可先填资料库，再新增账号派单。</p>'}
+        '</p>`).join('') : '<p class="muted small-text">还没有顶层账号</p>'}
     </div>
     <div class="panel-section">
       <h3>平台入驻进度 ${regPct}%</h3>
@@ -926,13 +909,13 @@ function renderOverviewPanel() {
         const batchTasks = state.tasks.filter((t) => t.batchId === batchId);
         const done = batchTasks.filter((t) => t.status === '已发布').length;
         return `<p class="small-text" style="margin-top:10px">批次 #${batchId}：${escapeHtml(batchTasks[0]?.goal || '')}（${done}/${batchTasks.length} 已发布）</p>`;
-      }).join('') : '<p class="muted small-text" style="margin-top:10px">还没有派单。先填资料库，再由 Admin 一键广播。</p>'}
+      }).join('') : '<p class="muted small-text" style="margin-top:10px">还没有派单</p>'}
     </div>
     <div class="panel-section">
       <h3>资料库状态</h3>
       <p class="small-text">${state.settings.stationName || state.settings.stationUrl
         ? escapeHtml([state.settings.stationName, state.settings.stationUrl].filter(Boolean).join(' · '))
-        : '尚未填写中转站名称和网址。正式派单前请先到资料库补齐，避免文案编造信息。'}</p>
+        : '尚未填写'}</p>
       <div class="actions">
         <button class="btn" id="overviewLibraryBtn">去填资料库</button>
         <button class="btn primary" id="overviewDispatchBtn">去派单</button>
@@ -957,22 +940,20 @@ function renderDispatchPanel() {
         </div>
       </div>
       <h3 style="margin-top:16px">派给哪些顶层账号</h3>
-      <p class="muted small-text">Admin 只负责派单，不参与推广广播。勾选要动员的账号；每个账号按其负责的平台拆子任务。</p>
       <div class="account-check-list">
         ${state.accounts.length ? state.accounts.map((account) => `
           <label class="account-check">
             <input type="checkbox" data-dispatch-account="${account.id}" checked>
             <span><strong>${escapeHtml(account.name)}</strong> · ${escapeHtml(account.role)} · ${account.platforms.length} 个平台</span>
-          </label>`).join('') : '<p class="muted small-text">还没有顶层账号，先新增账号再派单。</p>'}
+          </label>`).join('') : '<p class="muted small-text">还没有顶层账号</p>'}
       </div>
       <div class="actions">
         <button class="btn small" id="dispatchSelectAllBtn">全选账号</button>
         <button class="btn small" id="dispatchSelectNoneBtn">清空选择</button>
         <span class="muted small-text" id="dispatchCountText"></span>
       </div>
-      <p class="muted small-text" style="margin-top:10px">每条子任务会自动分配不同内容角度，并结合账号人设和平台形式生成专属派单指令。未注册平台的子任务会标为「待注册」，已注册/可发布平台标为「待确认」。</p>
       ${!state.settings.stationName && !state.settings.stationUrl
-        ? '<p class="small-text" style="color:var(--warn);margin-top:10px">提醒：资料库还没填中转站信息，派单指令会要求对应账号先向你确认，不会编造价格和模型。</p>'
+        ? '<p class="small-text" style="color:var(--warn);margin-top:10px">⚠ 资料库未填写中转站信息</p>'
         : ''}
       <div class="actions">
         <button class="btn primary" id="createDispatchBtn">生成子任务并进入发布队列</button>
@@ -1107,7 +1088,7 @@ function renderQueuePanel() {
           <button class="btn small danger-outline" data-delete-task="${task.id}">删除任务</button>
         </div>
       </article>`).join('')
-      : '<div class="panel-section"><p class="muted">这个状态下还没有任务。先由 Admin 一键广播派单。</p></div>'}`;
+      : '<div class="panel-section"><p class="muted">这个状态下还没有任务</p></div>'}`;
 
   els.drawerBody.querySelectorAll('[data-queue-filter]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -1266,12 +1247,11 @@ function renderLibraryPanel() {
   const s = state.settings;
   els.drawerBody.innerHTML = `
     <div class="panel-section">
-      <h3>中转站资料（Admin 维护，唯一事实来源）</h3>
-      <p class="muted small-text" style="margin-bottom:14px">这里填什么，派单指令就只用什么；没填的不会编造。邮箱域名填写后保存，会自动把形如 muse1@旧域名 的别名更新为新域名。</p>
+      <h3>中转站资料</h3>
       <div class="form-grid">
         <div class="field"><label>中转站名称</label><input id="setStationName" value="${escapeHtml(s.stationName)}" placeholder="待填写"></div>
         <div class="field"><label>网址</label><input id="setStationUrl" value="${escapeHtml(s.stationUrl)}" placeholder="https://..."></div>
-        <div class="field"><label>邮箱域名</label><input id="setDomain" value="${escapeHtml(s.domain)}" placeholder="example.com"></div>
+        <div class="field"><label title="保存后 museN@旧域名 别名自动更新为新域名">邮箱域名</label><input id="setDomain" value="${escapeHtml(s.domain)}" placeholder="example.com"></div>
         <div class="field"><label>主推模型</label><input id="setModels" value="${escapeHtml(s.models)}" placeholder="待填写"></div>
         <div class="field"><label>价格优势</label><input id="setPrice" value="${escapeHtml(s.priceAdvantage)}" placeholder="一句话说明"></div>
         <div class="field"><label>当前活动</label><input id="setCampaign" value="${escapeHtml(s.campaign)}" placeholder="例如注册送额度；没有就留空"></div>
@@ -1326,13 +1306,12 @@ function renderConversionPanel() {
   }), { clicks: 0, signups: 0, recharges: 0 });
   els.drawerBody.innerHTML = `
     <div class="panel-section">
-      <h3>转化汇总（Admin）</h3>
+      <h3 title="数字修改后自动保存">转化汇总</h3>
       <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">
         <div class="kpi"><strong>${totals.clicks}</strong><span>总点击</span></div>
         <div class="kpi"><strong>${totals.signups}</strong><span>总注册</span></div>
         <div class="kpi"><strong>${totals.recharges}</strong><span>总充值数</span></div>
       </div>
-      <p class="muted small-text" style="margin-top:10px">每个账号×平台用独立邀请链接/邀请码，才能知道哪条渠道真正带来注册和充值。数字修改后自动保存。</p>
     </div>
     <div class="panel-section table-wrap">
       <table>
@@ -1373,7 +1352,7 @@ function renderSettingsPanel() {
   els.drawerBody.innerHTML = `
     <div class="panel-section">
       <h3>Admin</h3>
-      <p class="muted small-text">Admin 管理整个工作台，不参与推广广播。Admin 有自己的嵌入浏览器分区 <code>${escapeHtml(ADMIN_PARTITION)}</code>，与各推广账号分开。当前登录标记：<strong>${escapeHtml(state.admin.loginStatus)}</strong>（由导入动作更新或手动标记，工作台不自动检测真实登录态）。</p>
+      <p class="muted small-text">登录标记：<strong>${escapeHtml(state.admin.loginStatus)}</strong></p>
       <div class="form-grid" style="margin-top:12px">
         <div class="field"><label>Admin 名称</label><input id="adminNameInput" value="${escapeHtml(state.admin.name)}"></div>
         <div class="field"><label>Admin 备注</label><input id="adminNoteInput" value="${escapeHtml(state.admin.note)}" placeholder="不要填密码"></div>
@@ -1387,7 +1366,7 @@ function renderSettingsPanel() {
     </div>
     <div class="panel-section">
       <h3>工匠</h3>
-      <p class="muted small-text">工匠是工作台的开发者，有独立的嵌入浏览器分区 <code>${escapeHtml(DEV_PARTITION)}</code>，与 Admin 分开：改工作台的需求在工匠窗口里聊，推广运营在 Admin 窗口里做。当前登录标记：<strong>${escapeHtml(state.dev.loginStatus)}</strong>。</p>
+      <p class="muted small-text">登录标记：<strong>${escapeHtml(state.dev.loginStatus)}</strong></p>
       <div class="actions">
         <button class="btn" id="devOpenLoginBtn">在工匠窗口登录 Muse</button>
         <button class="btn" id="devImportCookieBtn">导入 Cookie 到工匠</button>
@@ -1396,15 +1375,13 @@ function renderSettingsPanel() {
     </div>
     <div class="panel-section">
       <h3>直接运行</h3>
-      <p class="muted small-text">打开电脑就自动打开工作台，新版本自动下载并在退出时安装，不用每次手动启动和下载。只在打包版生效，下次启动时应用。</p>
       <div class="form-grid" style="margin-top:12px">
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoStartInput" ${state.settings.autoStart !== false ? 'checked' : ''}> 开机自动启动工作台</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoPullInput" ${state.settings.autoPull !== false ? 'checked' : ''}> 源码运行自动拉取 GitHub 更新</label></div>
       </div>
-      <p class="muted small-text" style="margin-top:10px">源码运行时每 30 秒检查 GitHub，有新版本且本地无未提交改动时自动拉取、装依赖并重启。更新心跳：配置一个仅限本仓库 Contents 写权限的细粒度令牌后，每次更新成功会写入心跳文件，维护者据此确认本地已更新。令牌加密保存在本机，不进状态文件。</p>
       <div class="form-grid" style="margin-top:8px">
-        <div class="field"><label>更新心跳令牌（GitHub 细粒度令牌）</label><input id="heartbeatTokenInput" type="password" autocomplete="off" placeholder="粘贴令牌后点保存；留空保存则清除"></div>
+        <div class="field"><label title="仅限本仓库 Contents 读写权限的细粒度令牌；加密保存在本机">更新心跳令牌</label><input id="heartbeatTokenInput" type="password" autocomplete="off" placeholder="粘贴令牌后点保存；留空保存则清除"></div>
       </div>
       <div class="actions">
         <button class="btn primary" id="saveDirectRunBtn">保存直接运行设置</button>
@@ -1436,7 +1413,7 @@ function renderSettingsPanel() {
         <button class="btn danger-outline" id="accountClearLoginBtn">清除此账号登录状态</button>
         <button class="btn danger" id="deleteAccountBtn">删除此顶层账号</button>
       </div>
-      <p class="muted small-text" style="margin-top:10px">删除会同时删除其平台绑定、相关任务，并清除该账号浏览器分区的登录状态。Cookie 只通过本地文件导入，不要粘贴到聊天里或分享文件，导入后建议删除原始导出文件。</p>
+      <p class="muted small-text" style="margin-top:10px">Cookie 只通过本地文件导入，不要发到聊天里。</p>
     </div>
     <div class="panel-section">
       <h3>${escapeHtml(account.name)} 负责的平台</h3>
@@ -1463,7 +1440,7 @@ function renderSettingsPanel() {
           </div>`).join('')}
       </div>
       <div class="actions"><button class="btn" id="addPlatformBtn">+ 给 ${escapeHtml(account.name)} 新增平台</button></div>
-    </div>` : '<div class="panel-section"><p class="muted">还没有顶层账号。Admin 可在左侧新增账号后再编辑平台绑定。</p></div>'}`;
+    </div>` : '<div class="panel-section"><p class="muted">还没有顶层账号</p></div>'}`;
 
   $('#saveAdminBtn').addEventListener('click', () => {
     state.admin.name = $('#adminNameInput').value.trim() || 'Admin';
@@ -1738,21 +1715,18 @@ function renderAdminAiPanel() {
   els.drawerBody.innerHTML = `
     <div class="panel-section">
       <h3>对 Admin 说一句话派单</h3>
-      <p class="muted small-text">例如：「给全部账号派一个任务：推广 Claude Code 接入，重点讲价格和稳定性，只发 GitHub、DEV.to、Reddit」。
-      Admin 会先生成计划预览，你确认后才创建子任务；不会自动发布，也不能远程控制其他 Muse 账号。
-      Admin 窗口里登录的 muse.ai 与工作台数据不互通，这里是工作台内置助手。</p>
       <div class="chat-log" id="adminChatLog">
         ${history.length ? history.map((item) => `
           <div class="chat-msg ${item.role === 'user' ? 'user' : 'assistant'}">
             <div class="chat-role">${item.role === 'user' ? '你' : 'Admin AI'}</div>
             <div class="chat-content">${escapeHtml(item.content)}</div>
           </div>`).join('')
-          : '<p class="muted small-text">还没有对话。配置 API 后可自然语言派单；未配置时可用本地指令，如「广播：推广新模型接入」。</p>'}
+          : '<p class="muted small-text">还没有对话</p>'}
         ${aiBusy ? '<div class="chat-msg assistant"><div class="chat-role">Admin AI</div><div class="chat-content">正在思考…</div></div>' : ''}
       </div>
       <div class="field" style="margin-top:12px">
         <label for="adminAiInput">给 Admin 的指令</label>
-        <textarea id="adminAiInput" rows="3" placeholder="给全部账号派一个任务：…（或本地指令：广播：…）" ${aiBusy ? 'disabled' : ''}></textarea>
+        <textarea id="adminAiInput" rows="3" placeholder="给全部账号派一个任务：推广 Claude Code 接入，只发 GitHub、DEV.to、Reddit（或本地指令：广播：…）" ${aiBusy ? 'disabled' : ''}></textarea>
       </div>
       <div class="actions">
         <button class="btn primary" id="adminAiSendBtn" ${aiBusy ? 'disabled' : ''}>发送给 Admin</button>
@@ -1763,13 +1737,10 @@ function renderAdminAiPanel() {
     ${pendingPlanHtml()}
 
     <div class="panel-section">
-      <h3>Admin Muse 桥接（让 Admin 里登录的 Muse 参与派发）</h3>
-      <p class="muted small-text">Admin 窗口里登录的那个 Muse 本人不能直接操作本地工作台（muse.ai 与工作台没有官方控制通道）。
-      桥接流程是：<strong>复制上下文包 → 粘贴到 Admin Muse 对话 → 把它的 JSON 计划复制回来导入 → 预览确认派单</strong>。
-      上面的 API 控制台模式则可一句话直接派单。两种模式并存，你自选。</p>
+      <h3>Admin Muse 桥接</h3>
       <div class="actions">
         <button class="btn primary" id="copyContextPackBtn">复制给 Admin Muse 的上下文包</button>
-        <span class="muted small-text">包含资料库、账号/平台/注册状态、队列摘要和上方输入框的指令；不含 Cookie、密码或 API Key。</span>
+        <span class="muted small-text">不含 Cookie、密码、API Key</span>
       </div>
       <div class="field" style="margin-top:12px">
         <label for="adminClaudeReplyInput">导入 Admin Muse 回复</label>
@@ -1779,13 +1750,10 @@ function renderAdminAiPanel() {
         <button class="btn primary" id="importAdminClaudeReplyBtn">导入回复，生成预览</button>
         <button class="btn" id="readClipboardReplyBtn">从剪贴板读取并导入</button>
       </div>
-      <p class="muted small-text" style="margin-top:8px">剪贴板只在你点击按钮时读取。解析或校验失败不会创建任何任务。</p>
     </div>
     <div class="panel-section">
       <h3>Admin AI API 设置（OpenAI 兼容接口）</h3>
-      <p class="muted small-text" style="margin-bottom:12px">可用你自己的中转站 API：Base URL 填到 <code>/v1</code> 为止即可（如 <code>https://你的中转站/v1</code>），模型名填中转站支持的模型。
-      调用时，资料库、账号列表（名称/人设/平台/注册状态）和队列摘要会发送到你配置的 API 地址，可能产生调用费用；Cookie、密码不会发送。
-      API Key 只在本机加密保存（系统加密不可用时仅存本次运行内存），不会回显，也不要把 Key 发到聊天里。</p>
+      <p class="muted small-text" style="margin-bottom:12px">调用时资料库与账号/队列摘要会发送到所填 API 地址，可能产生费用；API Key 只在本机加密保存。</p>
       <div class="form-grid">
         <div class="field"><label for="aiBaseUrlInput">Base URL</label>
           <input id="aiBaseUrlInput" value="${escapeHtml(aiSettings.baseUrl)}" placeholder="https://your-relay.example/v1" spellcheck="false"></div>
@@ -2038,7 +2006,7 @@ function gatewayCardHtml(owner) {
       ? `状态读取失败：${status.error}`
       : cookie?.exists
         ? `网关 Cookie：${cookie.count} 条（${Object.entries(cookie.domainCounts || {}).map(([d, c]) => `${d} ${c}`).join('、')}），更新于 ${cookie.updatedAt ? new Date(cookie.updatedAt).toLocaleString() : '未知'}。界面不显示 Cookie 值。`
-        : '网关 Cookie：尚未配置。先在该窗口登录 Muse，再点「从当前分区导出 Cookie 到网关」，或选择本地 Cookie 文件。';
+        : '网关 Cookie：尚未配置';
   const runtimeText = runtime
     ? `运行环境：Python ${runtime.pythonVersion || '未检测到 3.11+'} · venv ${runtime.venvReady ? '已安装' : '未安装'} · 网关源码 ${runtime.sourceReady ? '已随包' : '缺失'}`
     : '';
@@ -2090,14 +2058,11 @@ function renderGatewayPanel(fetchStatus = true) {
     <div class="panel-section" id="gatewayPanel">
       <h3>⚠ 非官方网关协议路线（实验）</h3>
       <div class="warning-box" style="white-space:pre-wrap">${escapeHtml(window.WorkbenchGateway.RISK_WARNING)}</div>
-      <p class="small-text" style="margin-top:10px">原理：本地 sidecar（随包的开源 muse-gateway，MIT）用该账号已登录的 muse.ai Cookie，通过非官方协议把这个 Muse 变成只监听 <code>127.0.0.1</code> 的 OpenAI 兼容 API。
-      Admin 网关可直接生成派单计划（仍需你预览确认）；每个顶层账号的网关可在发布队列里接收子任务并回写回复。工作台不会自动批准权限请求、不会自动发布、不会绕验证码/风控/额度；同时最多发送 2 条。</p>
-      <p class="small-text muted">与其它路线的区别：API 控制台用你的中转站接口（需 Key/费用）；桥接靠复制粘贴；MCP 路线需要 HTTPS 隧道；网关路线不用 HTTPS、是账号本人 Muse 响应，但有账号与协议失效风险。网关失败时可随时回退到 API/桥接/手动广播。</p>
-      ${state.accounts.length ? '' : '<p class="small-text" style="color:var(--warn);margin-top:8px">当前只有 Admin。先点左上角「+ 新增 Muse」导入 Cookie 创建账号，再为它启用网关。</p>'}
+      <p class="small-text" style="margin-top:10px">不自动批准权限 · 不自动发布 · 不绕验证码/风控 · 只连 127.0.0.1</p>
+      ${state.accounts.length ? '' : '<p class="small-text" style="color:var(--warn);margin-top:8px">⚠ 当前只有 Admin</p>'}
     </div>
     <div class="panel-section">
       <h3>通过 Admin 网关派单</h3>
-      <p class="muted small-text">Admin 网关启用并启动后，在这里输入指令，Admin 本人的 Muse 会读资料库/账号/平台/队列上下文并返回结构化派单计划，你预览确认后才创建子任务。</p>
       <div class="field" style="margin-top:12px">
         <label for="gatewayDispatchInput">给 Admin Muse 的指令</label>
         <textarea id="gatewayDispatchInput" rows="3" placeholder="给全部账号派一个任务：推广 Claude Code 接入，只发 GitHub、DEV.to、Reddit" ${gatewayDispatchBusy ? 'disabled' : ''}></textarea>
@@ -2445,7 +2410,6 @@ async function init() {
     drawer: $('#drawer'),
     drawerBackdrop: $('#drawerBackdrop'),
     drawerTitle: $('#drawerTitle'),
-    drawerSubtitle: $('#drawerSubtitle'),
     drawerBody: $('#drawerBody'),
     closeDrawerBtn: $('#closeDrawerBtn'),
     toast: $('#toast'),
