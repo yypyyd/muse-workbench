@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, safeStorage, session, shell, net } = require('electron');
+const { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -973,7 +973,10 @@ ipcMain.handle('data:path', () => dataFilePath());
 ipcMain.handle('handbook:fetch-source', async (_event, { url } = {}) => {
   if (SMOKE) return { ok: false, error: '冒烟测试模式不访问外网' };
   return Handbook.fetchHandbookSource(url, {
-    fetchImpl: (target, options) => net.fetch(target, options),
+    // Use Node's fetch like the update checker. Electron's net.fetch takes a
+    // renderer-style RequestInit and can break startup on some Windows setups
+    // when passed a Node AbortSignal.
+    fetchImpl: (target, options) => fetch(target, options),
   });
 });
 
