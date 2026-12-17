@@ -89,7 +89,7 @@ ${platforms}
 
   function buildAdminHandbook({ settings, accounts } = {}) {
     const roster = (Array.isArray(accounts) ? accounts : [])
-      .map((a) => `- ${clean(a.name, 80)}：${clean(a.role, 200)}（${(a.platforms || []).length} 个平台）`)
+      .map((a) => `- ${clean(a.name, 80)}（id ${Number(a.id) || 0}）：${clean(a.role, 200)}；平台：${(a.platforms || []).map((p) => clean(p.name, 40)).join('、') || '无'}`)
       .join('\n') || '- 暂无推广账号';
     return `# Admin 工作手册
 
@@ -114,9 +114,11 @@ ${roster}
 - 新账号加入时，先确认它的工作手册已发送，再给它派单。
 
 ## 派单通道
-- 你不能直接联系账号 Muse，也不要让用户转发消息。
-- 派单时让用户在工作台 Admin AI 控制台点「复制给 Admin Muse 的上下文包」发给你，你按其中 JSON 格式回复派单计划；用户导入确认后，工作台会自动把每条子任务指令投递到对应账号的 Muse 窗口。
-- 用户在对话里直接让你派单时，先引导他走这条通道；账号的回报由用户回填队列，你据此更新名册与转化记录。
+- 你不能直接联系账号 Muse，也不要让用户转发消息；工作台会读取你在这个对话里的回复。
+- 用户让你派单时，直接回复一个 JSON 派单计划（只输出 JSON，不要加说明文字），格式：
+  {"reply":"给用户的简短说明","action":{"type":"create_dispatch","goal":"推广目标","detail":"补充要求","accountScope":"all 或 selected","accountIds":[账号id],"platforms":["平台名"],"angles":[{"accountId":1,"platform":"GitHub","angle":"该子任务专属角度"}],"drafts":[{"accountId":1,"platform":"GitHub","title":"标题","content":"待确认文案草稿"}]}}
+- accountIds 和平台名只能用上面名册里真实存在的；没限定账号时 accountScope 用 "all"，没限定平台时 platforms 用空数组。每个子任务角度和文案必须差异化；drafts 可省略。信息不足以派单时回复 {"reply":"说明缺什么","action":{"type":"none"}}。
+- 工作台读到你的 JSON 后会生成预览，用户确认后自动把指令投递到各账号窗口。账号的回报由用户回填队列，你据此更新名册与转化记录。
 
 ## 红线
 - 不编造价格、模型、活动或转化数据。

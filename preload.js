@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('workbench', {
   cancelCookieImport: (importId) => ipcRenderer.invoke('cookies:cancel-import', { importId }),
   copyText: (text) => ipcRenderer.invoke('clipboard:copy', { text }),
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
+  readChatJson: (payload) => ipcRenderer.invoke('browser:read-chat-json', payload),
   aiGetSettings: () => ipcRenderer.invoke('ai:get-settings'),
   aiSaveSettings: (payload) => ipcRenderer.invoke('ai:save-settings', payload),
   aiTestConnection: (payload) => ipcRenderer.invoke('ai:test-connection', payload),

@@ -13,6 +13,7 @@ const settings = {
 };
 
 const account = {
+  id: 1,
   name: 'Muse 账号 1',
   role: '开发者教程与工具分享',
   persona: '务实的开发者',
@@ -49,7 +50,9 @@ assert.notEqual(Handbook.handbookHash(changed), Handbook.handbookHash(accountBoo
 const adminBook = Handbook.buildAdminHandbook({ settings, accounts: [account] });
 assert.ok(adminBook.includes('Admin 工作手册'));
 assert.ok(adminBook.includes('广播派单'));
-assert.ok(adminBook.includes('Muse 账号 1：开发者教程与工具分享'));
+assert.ok(adminBook.includes('Muse 账号 1（id 1）：开发者教程与工具分享'));
+assert.ok(adminBook.includes('平台：GitHub'));
+assert.ok(adminBook.includes('"type":"create_dispatch"'));
 assert.ok(!adminBook.includes('你负责的平台'));
 
 const devBook = Handbook.buildDevHandbook();

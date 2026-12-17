@@ -1928,9 +1928,11 @@ function renderAdminAiPanel() {
     <div class="panel-section">
       <h3>Admin Muse 桥接</h3>
       <div class="actions">
-        <button class="btn primary" id="copyContextPackBtn">复制给 Admin Muse 的上下文包</button>
-        <span class="muted small-text">不含 Cookie、密码、API Key</span>
+        <button class="btn primary" id="sendToAdminClaudeBtn" ${aiBusy ? 'disabled' : ''}>发送指令给 Admin Muse</button>
+        <button class="btn" id="readAdminClaudeBtn" ${aiBusy ? 'disabled' : ''}>读取 Admin Muse 回复</button>
+        <button class="btn" id="copyContextPackBtn">复制上下文包</button>
       </div>
+      <p class="small-text" id="adminBridgeStatus" style="margin-top:8px"></p>
       <div class="field" style="margin-top:12px">
         <label for="adminClaudeReplyInput">导入 Admin Muse 回复</label>
         <textarea id="adminClaudeReplyInput" rows="5" placeholder="把 Admin Muse 返回的整段回复粘贴到这里（可带说明文字，应用会提取 JSON 计划并严格校验账号/平台）"></textarea>
@@ -1981,6 +1983,85 @@ function renderAdminAiPanel() {
   });
 
 
+  const bridgeStatus = (text) => {
+    const el = $('#adminBridgeStatus');
+    if (el) el.textContent = text;
+  };
+  const adminTabId = () => activeTab(ADMIN_VIEW_KEY)?.id || '';
+  const applyAdminClaudeJson = (json) => {
+    const result = AI.parseAdminClaudeReply(json, state.accounts);
+    if (!result.plan) {
+      appendAdminChat('assistant', `读取 Admin Muse 回复失败：${result.error}`);
+      renderAdminAiPanel();
+      toast('没有生成派单计划');
+      return false;
+    }
+    if (result.reply) appendAdminChat('assistant', `Admin Muse：${result.reply}`);
+    pendingPlan = { plan: result.plan, warnings: result.warnings || [], source: 'admin-claude' };
+    renderAdminAiPanel();
+    toast('已生成派单预览，请确认');
+    return true;
+  };
+  $('#readAdminClaudeBtn').addEventListener('click', async () => {
+    bridgeStatus('正在读取 Admin 窗口的回复…');
+    const result = await api.readChatJson({ key: ADMIN_VIEW_KEY, tabId: adminTabId() }).catch(() => null);
+    if (!result?.found) {
+      bridgeStatus('没读到 JSON 计划：确认 Admin Muse 已按 JSON 格式回复，且 Admin 窗口停在该对话。');
+      return;
+    }
+    bridgeStatus('');
+    applyAdminClaudeJson(result.json);
+  });
+  $('#sendToAdminClaudeBtn').addEventListener('click', async () => {
+    if (aiBusy) return;
+    const instruction = $('#adminAiInput')?.value.trim() || '';
+    if (!instruction) { toast('先在上方输入这次的指令'); return; }
+    aiBusy = true;
+    renderAdminAiPanel();
+    try {
+      const pack = AI.buildAdminClaudeContextPack({ state, instruction });
+      const before = await api.readChatJson({ key: ADMIN_VIEW_KEY, tabId: adminTabId() }).catch(() => null);
+      const beforeJson = before?.json || '';
+      selection = 'admin';
+      closeDrawer();
+      renderAll();
+      syncBrowserLayout();
+      let tabId = adminTabId();
+      const tab = activeTab(ADMIN_VIEW_KEY);
+      if (!tab || !/muse\.ai/.test(tab.url || '')) {
+        tabId = await openBrowserTab(ADMIN_VIEW_KEY, CLAUDE_HOME_URL);
+        await waitForViewLoad(ADMIN_VIEW_KEY, tabId, 30000);
+      }
+      const sent = await api.sendChatMessage({
+        key: ADMIN_VIEW_KEY, tabId, text: pack, marker: '工作台上下文 JSON',
+      }).catch((error) => ({ ok: false, error: error.message }));
+      if (!sent?.ok) {
+        toast(`发送给 Admin Muse 失败：${sent?.error || '未确认'}`);
+        openDrawer('adminAi');
+        return;
+      }
+      toast('已发送，等待 Admin Muse 回复…');
+      const deadline = Date.now() + 180000;
+      let applied = false;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const result = await api.readChatJson({ key: ADMIN_VIEW_KEY, tabId }).catch(() => null);
+        if (result?.found && result.json !== beforeJson) {
+          const parsed = AI.parseAdminClaudeReply(result.json, state.accounts);
+          if (parsed.plan) { applied = applyAdminClaudeJson(result.json); break; }
+        }
+      }
+      openDrawer('adminAi');
+      if (!applied) {
+        const el = $('#adminBridgeStatus');
+        if (el) el.textContent = '还没读到可用的 JSON 计划：等 Admin Muse 回复完后点「读取 Admin Muse 回复」。';
+        toast('未读到派单计划');
+      }
+    } finally {
+      aiBusy = false;
+      if (drawerPanel === 'adminAi') renderAdminAiPanel();
+    }
+  });
   $('#copyContextPackBtn').addEventListener('click', async () => {
     const pack = AI.buildAdminClaudeContextPack({
       state,

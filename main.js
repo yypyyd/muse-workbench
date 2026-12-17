@@ -893,6 +893,11 @@ function createWindow() {
         if (probe.delivery.created !== 1 || probe.delivery.patched !== '已投递' || !probe.delivery.ui) {
           throw new Error(`delivery probe failed: ${JSON.stringify(probe.delivery)}`);
         }
+        // Chat-JSON extraction probe: plan JSON is recovered from noisy text.
+        const sampleText = 'sidebar {not json} user: 派单 assistant: {"reply":"好","action":{"type":"create_dispatch","goal":"g","accountIds":[1]}} trailing {x}';
+        const extracted = extractPlanJsonFromText(sampleText);
+        probe.chatJson = { found: extracted.includes('create_dispatch'), length: extracted.length };
+        if (!probe.chatJson.found) throw new Error('chat json extraction probe failed');
         closeView('smoke:smoke');
         const ses = session.fromPartition('persist:muse-smoke-test');
         await ses.clearStorageData();
@@ -1280,6 +1285,56 @@ ipcMain.handle('clipboard:copy', (_event, { text } = {}) => {
 
 // Only called from an explicit "read clipboard" button click in the UI.
 ipcMain.handle('clipboard:read', () => ({ text: clipboard.readText().slice(0, 200000) }));
+
+// Extract the last balanced JSON object that looks like a dispatch plan
+// (contains an "action" field) from a chat page's visible text. Used to
+// read the Admin Muse's reply without manual copy-paste.
+function extractPlanJsonFromText(text) {
+  const source = String(text || '');
+  let best = '';
+  let idx = source.indexOf('{');
+  while (idx !== -1) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let i = idx; i < source.length; i += 1) {
+      const ch = source[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) { end = i; break; }
+      }
+    }
+    if (end === -1) break;
+    const candidate = source.slice(idx, end + 1);
+    if (candidate.includes('"action"') && candidate.length > best.length) best = candidate;
+    idx = source.indexOf('{', end + 1);
+  }
+  return best;
+}
+
+ipcMain.handle('browser:read-chat-json', async (_event, payload) => {
+  const key = String(payload?.key || '');
+  const tabId = payload?.tabId ? String(payload.tabId) : '';
+  const view = tabId ? views.get(`${key}::${tabId}`) : views.get(key);
+  const wc = view?.webContents;
+  if (!wc || wc.isDestroyed()) return { found: false, json: '', error: '窗口未打开' };
+  try {
+    const text = await wc.executeJavaScript(`(document.body?.innerText || '').slice(-120000)`);
+    const json = extractPlanJsonFromText(text);
+    return { found: Boolean(json), json };
+  } catch (error) {
+    return { found: false, json: '', error: error.message || '读取失败' };
+  }
+});
 
 // --- Admin AI console -----------------------------------------------------
 // API calls happen only in the main process. The key is decrypted here and
