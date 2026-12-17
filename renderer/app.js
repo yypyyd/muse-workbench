@@ -368,8 +368,6 @@ function renderTree() {
         <span>管理工作台</span>
       </button>
       <div class="account-body">
-        <p class="account-meta">总览 · 广播派单 · 资料库 · 发布队列 · 转化记录 · 账号管理</p>
-        <p class="account-meta">Admin 不参与推广广播，有自己独立的浏览器分区。</p>
         <span class="chips">
           <span class="chip ${loginChipClass(state.admin.loginStatus)}">Muse 登录 · ${escapeHtml(state.admin.loginStatus)}</span>
         </span>
@@ -404,7 +402,6 @@ function renderTree() {
         <span>工作台开发</span>
       </button>
       <div class="account-body">
-        <p class="account-meta">改工作台：修 bug · 加功能 · 改界面</p>
         <span class="chips">
           <span class="chip ${loginChipClass(state.dev.loginStatus)}">Muse 登录 · ${escapeHtml(state.dev.loginStatus)}</span>
         </span>
