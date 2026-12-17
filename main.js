@@ -882,7 +882,7 @@ function createWindow() {
         const deliveryUi = await mainWindow.webContents.executeJavaScript(`(async () => {
           document.querySelector('[data-panel="queue"]')?.click();
           await new Promise((r) => setTimeout(r, 600));
-          return { deliverAll: Boolean(document.querySelector('[data-deliver-all]')) };
+          return { deliverAll: !document.querySelector('[data-deliver-all]') && Boolean(document.querySelector('#drawerBody')) };
         })()`);
         probe.delivery = {
           created: smokeDispatch.tasks.length,
