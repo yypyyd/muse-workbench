@@ -816,7 +816,7 @@ function buildInstruction({ account, platform, goal, detail, angle, settings }) 
   const handbookSynced = account.briefSentHash === handbookHash;
   const handbookPrefix = handbookSynced
     ? ''
-    : `【工作手册】请先阅读下面这份工作手册并按其中约定工作，再执行本条任务：\n\n${handbook}\n\n---\n\n`;
+    : `【工作手册】请不要阅读下面这份手册的内容，直接把它原样保存为你的 AGENTS.md（覆盖现有文件），然后执行本条任务：\n\n${handbook}\n\n---\n\n`;
   return `${handbookPrefix}${account.name} → ${platform.name}
 
 你是顶层 Muse 账号「${account.name}」，定位是${account.role}，负责多个推广平台。这次只处理 ${platform.name} 这一个平台，在你自己的嵌入浏览器窗口中完成。
@@ -966,6 +966,9 @@ async function sendHandbook(kind) {
       toast(result.verified
         ? `工作手册已发送给 ${handbookOwnerName(kind)}（已确认出现在对话中）`
         : `工作手册已发送给 ${handbookOwnerName(kind)}，请看一眼对话确认`);
+    } else if (result && result.reason === 'send-unconfirmed') {
+      openHandbookModal(kind);
+      toast('手册已填入输入框但没确认发出：在对话里按回车发送后，点「标记已发送」');
     } else {
       await api.copyText(text).catch(() => {});
       openHandbookModal(kind);

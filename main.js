@@ -779,7 +779,7 @@ function createWindow() {
           return {
             apiReady,
             modalOpen,
-            hasAgents: text.includes('工作手册') && !text.includes('AGENTS.md'),
+            hasAgents: text.includes('不要阅读') && text.includes('AGENTS.md'),
             hasMarker: text.startsWith('工作手册 ·'),
             statusBefore,
             chipSent: chipText.includes('手册已发送'),
@@ -794,6 +794,45 @@ function createWindow() {
         }
         if (!probe.handbook.apiReady || !probe.handbook.modalOpen || !probe.handbook.hasAgents || !probe.handbook.hasMarker || !probe.handbook.chipSent) {
           throw new Error(`handbook probe failed: ${JSON.stringify(probe.handbook)}`);
+        }
+        // Handbook auto-send: drive the real send path against a local test
+        // chat page. A decoy search box sits above the composer; the send
+        // must land in the bottom composer, press Enter, and verify the
+        // marker reached the conversation (not just the draft).
+        const testChatHtml = `<!doctype html><html><body>
+          <textarea id="search" style="width:300px;height:30px"></textarea>
+          <div id="log"></div>
+          <div id="composer" contenteditable="true" role="textbox" style="position:fixed;bottom:10px;left:10px;width:400px;height:60px;border:1px solid #999"></div>
+          <script>
+            const composer = document.getElementById('composer');
+            composer.addEventListener('keydown', (event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                const div = document.createElement('div');
+                div.textContent = composer.textContent;
+                document.getElementById('log').appendChild(div);
+                composer.textContent = '';
+              }
+            });
+          </script></body></html>`;
+        await entry.view.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(testChatHtml)}`);
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        probe.handbookSend = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const marker = '工作手册 · 冒烟 · vsmoke01';
+          const text = marker + '\\n\\n冒烟测试正文，确认自动发送链路。';
+          const result = await window.workbench.sendChatMessage({ key: 'smoke:smoke', text, marker });
+          return result;
+        })()`);
+        const sendPageState = await entry.view.webContents.executeJavaScript(`(() => ({
+          log: document.getElementById('log').textContent,
+          search: document.getElementById('search').value,
+          composer: document.getElementById('composer').textContent,
+        }))()`);
+        probe.handbookSend = { ...probe.handbookSend, ...sendPageState };
+        if (!probe.handbookSend.ok || !probe.handbookSend.verified
+          || !probe.handbookSend.log.includes('工作手册 · 冒烟 · vsmoke01')
+          || probe.handbookSend.search !== '' || probe.handbookSend.composer !== '') {
+          throw new Error(`handbook send probe failed: ${JSON.stringify(probe.handbookSend)}`);
         }
         closeView('smoke:smoke');
         const ses = session.fromPartition('persist:muse-smoke-test');
@@ -928,46 +967,90 @@ ipcMain.handle('browser:send-chat', async (_event, { key, tabId, text, marker } 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   try {
     wc.focus();
+    // Pick the chat composer: an enabled, visible editable. Chat composers
+    // sit at the bottom of the viewport, so prefer the bottom-most match;
+    // a search box or filter field higher up must not win.
+    const findComposer = `(() => {
+      const candidates = [...document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]')]
+        .filter((el) => !el.disabled && !el.readOnly && el.getAttribute('aria-disabled') !== 'true');
+      const visible = candidates
+        .map((el) => ({ el, r: el.getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 80 && r.height > 10 && r.bottom > 0 && r.top < innerHeight)
+        .sort((a, b) => b.r.bottom - a.r.bottom);
+      if (!visible.length) return null;
+      const { el, r } = visible[0];
+      return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + r.height / 2) };
+    })()`;
+    const composerText = `(() => {
+      const candidates = [...document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]')]
+        .filter((el) => !el.disabled && !el.readOnly && el.getAttribute('aria-disabled') !== 'true');
+      const visible = candidates
+        .map((el) => ({ el, r: el.getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 80 && r.height > 10 && r.bottom > 0 && r.top < innerHeight)
+        .sort((a, b) => b.r.bottom - a.r.bottom);
+      if (!visible.length) return '';
+      const el = visible[0].el;
+      return ('value' in el ? el.value : el.textContent) || '';
+    })()`;
     let rect = null;
     for (let attempt = 0; attempt < 20 && !rect; attempt += 1) {
-      rect = await wc.executeJavaScript(`(() => {
-        const candidates = [...document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]')];
-        const visible = candidates.find((el) => {
-          const r = el.getBoundingClientRect();
-          return r.width > 80 && r.height > 10 && r.bottom > 0 && r.top < innerHeight;
-        });
-        if (!visible) return null;
-        const r = visible.getBoundingClientRect();
-        return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + r.height / 2) };
-      })()`).catch(() => null);
+      rect = await wc.executeJavaScript(findComposer).catch(() => null);
       if (!rect) await sleep(500);
     }
     if (!rect) return { ok: false, reason: 'composer-not-found' };
     wc.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
     wc.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
     await sleep(250);
+    // Some editors swallow the synthetic click without focusing; fall back
+    // to focusing the composer element directly before pasting.
+    const focused = await wc.executeJavaScript(`(() => {
+      const el = document.activeElement;
+      const editable = el && (el.tagName === 'TEXTAREA' || el.isContentEditable || el.getAttribute('role') === 'textbox');
+      if (editable) return true;
+      const candidates = [...document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]')];
+      const visible = candidates
+        .map((node) => ({ node, r: node.getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 80 && r.height > 10 && r.bottom > 0 && r.top < innerHeight)
+        .sort((a, b) => b.r.bottom - a.r.bottom);
+      if (!visible.length) return false;
+      visible[0].node.focus();
+      return true;
+    })()`).catch(() => false);
+    if (!focused) return { ok: false, reason: 'composer-not-found' };
+    await sleep(150);
     clipboard.writeText(String(text));
     wc.sendInputEvent({ type: 'keyDown', keyCode: 'v', modifiers: ['control'] });
     wc.sendInputEvent({ type: 'keyUp', keyCode: 'v', modifiers: ['control'] });
     await sleep(600);
-    const pasted = await wc.executeJavaScript(`(() => {
-      const el = document.activeElement;
-      const value = el && ('value' in el ? el.value : el.textContent) || '';
-      return value.length > 20;
-    })()`).catch(() => false);
+    // Confirm the paste landed: the composer must now contain the marker
+    // line (a pre-existing draft alone must not count as success).
+    const pasted = await wc.executeJavaScript(composerText).then((value) => (
+      marker ? String(value).includes(String(marker)) : String(value).length > 20
+    )).catch(() => false);
     if (!pasted) return { ok: false, reason: 'paste-failed' };
-    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
-    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    const pressEnter = () => {
+      wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+      wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    };
+    pressEnter();
+    // Verified means the marker reached the conversation AND left the
+    // composer. Marker-in-body alone is not enough: an unsent draft in a
+    // contenteditable composer also appears in body text.
     let verified = false;
-    if (marker) {
-      for (let attempt = 0; attempt < 24 && !verified; attempt += 1) {
-        await sleep(500);
-        verified = await wc.executeJavaScript(
-          `document.body && document.body.innerText.includes(${JSON.stringify(String(marker))})`,
-        ).catch(() => false);
-      }
+    let stillInComposer = true;
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      await sleep(500);
+      const state = await wc.executeJavaScript(`(() => {
+        const inBody = Boolean(document.body && document.body.innerText.includes(${JSON.stringify(String(marker || ''))}));
+        return inBody;
+      })()`).catch(() => false);
+      const draft = await wc.executeJavaScript(composerText).catch(() => '');
+      stillInComposer = marker ? String(draft).includes(String(marker)) : String(draft).length > 20;
+      if (state && !stillInComposer) { verified = true; break; }
+      if (attempt === 7 && stillInComposer) pressEnter();
     }
     sendBrowserState(viewKey);
+    if (stillInComposer) return { ok: false, reason: 'send-unconfirmed', verified: false };
     return { ok: true, verified };
   } catch {
     return { ok: false, reason: 'send-failed' };

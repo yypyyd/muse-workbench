@@ -60,8 +60,8 @@ assert.ok(devBook.includes('界面不显示解释性注释文字'));
 // Send wrapper carries the version marker the auto-send verifies against.
 const wrapped = Handbook.wrapForSend(accountBook, account.name);
 assert.ok(wrapped.startsWith(`工作手册 · Muse 账号 1 · v${Handbook.handbookHash(accountBook)}`));
-assert.ok(wrapped.includes('长期工作守则'));
-assert.ok(!wrapped.includes('AGENTS.md'));
+assert.ok(wrapped.includes('不要阅读'));
+assert.ok(wrapped.includes('原样保存为你的 AGENTS.md'));
 assert.ok(wrapped.includes(accountBook));
 
 console.log('HANDBOOK_TEST_OK');
