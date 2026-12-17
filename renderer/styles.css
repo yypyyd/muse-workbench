@@ -75,17 +75,6 @@ h1, h2, h3, p { margin: 0; }
   font-size: 12px; font-weight: 800; vertical-align: 1px;
 }
 
-.boundary {
-  padding: 7px 18px;
-  color: #cbd5e1;
-  background: #111827;
-  border-bottom: 1px solid #26364a;
-  font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .layout {
   display: grid;
   grid-template-columns: 330px minmax(0, 1fr);
