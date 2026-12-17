@@ -17,6 +17,11 @@ const API_BASE = `https://api.github.com/repos/${REPO}`;
 const HEARTBEAT_BRANCH = 'heartbeat';
 const HEARTBEAT_PATH = 'status/heartbeat.json';
 const CHECK_INTERVAL_MS = 30 * 1000;
+// A first-time Electron major upgrade downloads ~150 MB; the generic
+// 3-minute command timeout killed installs mid-flight and left the
+// checkout pulled but not installed. Installs get their own budget.
+const INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
+const INSTALL_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 function shortSha(sha) {
   return String(sha || '').slice(0, 7);
@@ -45,6 +50,27 @@ function decideUpdate({ localSha, remoteSha, dirtyFiles }) {
 
 function depsChanged(changedFiles) {
   return (changedFiles || []).some((file) => file === 'package.json' || file === 'package-lock.json');
+}
+
+/** Base x.y.z version named by a semver range like ^45.8.1, or ''. */
+function baseVersion(spec) {
+  const match = String(spec || '').match(/(\d+)\.(\d+)\.(\d+)/);
+  return match ? `${match[1]}.${match[2]}.${match[3]}` : '';
+}
+
+/**
+ * Whether the installed Electron matches the version package.json asks
+ * for. 'mismatch' means an install is still owed even when the git
+ * checkout is already at the remote head (e.g. a previous install was
+ * killed by a timeout or a locked binary). 'unknown' (no readable
+ * package.json / no electron dependency) never blocks anything.
+ */
+function electronInstallState({ desiredSpec = '', installedVersion = '', packageReadable = false } = {}) {
+  if (!packageReadable) return 'unknown';
+  const desired = baseVersion(desiredSpec);
+  if (!desired) return 'unknown';
+  if (!installedVersion) return 'mismatch';
+  return baseVersion(installedVersion) === desired ? 'ok' : 'mismatch';
 }
 
 function buildHeartbeat({ sha, version, machine, now }) {
@@ -131,7 +157,45 @@ async function sendHeartbeat({ fetchFn, token, heartbeat, mainSha }) {
  * Create the checker bound to a checkout directory. execFileFn runs a
  * command and resolves { stdout }; fetchFn is fetch-compatible.
  */
-function createUpdateChecker({ appDir, execFileFn, fetchFn, version, machine }) {
+function createUpdateChecker({ appDir, execFileFn, fetchFn, version, machine, readFileFn, renameFn, readdirFn, rmFn }) {
+  const fsPromises = require('node:fs/promises');
+  const path = require('node:path');
+  const readFile = readFileFn || ((file) => fsPromises.readFile(file, 'utf8'));
+  const rename = renameFn || ((from, to) => fsPromises.rename(from, to));
+  const readdir = readdirFn || ((dir) => fsPromises.readdir(dir));
+  const rm = rmFn || ((target) => fsPromises.rm(target, { recursive: true, force: true }));
+
+  async function getElectronState() {
+    let pkg = null;
+    try {
+      pkg = JSON.parse(await readFile(path.join(appDir, 'package.json')));
+    } catch {
+      return 'unknown';
+    }
+    const desiredSpec = pkg?.devDependencies?.electron || pkg?.dependencies?.electron || '';
+    let installedVersion = '';
+    try {
+      const installed = JSON.parse(await readFile(path.join(appDir, 'node_modules', 'electron', 'package.json')));
+      installedVersion = String(installed?.version || '');
+    } catch { /* not installed yet */ }
+    return electronInstallState({ desiredSpec, installedVersion, packageReadable: true });
+  }
+
+  /** Remove electron dist directories renamed aside by earlier installs. */
+  async function cleanupOldElectronDists() {
+    const electronDir = path.join(appDir, 'node_modules', 'electron');
+    let entries = [];
+    try {
+      entries = await readdir(electronDir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (String(entry).startsWith('dist.old-')) {
+        await rm(path.join(electronDir, entry)).catch(() => {});
+      }
+    }
+  }
   async function git(args) {
     const { stdout } = await execFileFn('git', args, { cwd: appDir });
     return String(stdout || '').trim();
@@ -168,8 +232,14 @@ function createUpdateChecker({ appDir, execFileFn, fetchFn, version, machine }) 
       return { state: 'check-failed', localSha, remoteSha: '' };
     }
     const dirtyFiles = await getDirtyFiles();
+    let state = decideUpdate({ localSha, remoteSha, dirtyFiles });
+    // A pulled-but-not-installed checkout (install killed earlier)
+    // still owes an install even though the shas match.
+    if (state === 'up-to-date' && (await getElectronState()) === 'mismatch') {
+      state = 'install-pending';
+    }
     return {
-      state: decideUpdate({ localSha, remoteSha, dirtyFiles }),
+      state,
       localSha,
       remoteSha,
       dirtyFiles,
@@ -184,18 +254,44 @@ function createUpdateChecker({ appDir, execFileFn, fetchFn, version, machine }) 
     const before = await getLocalHead();
     // Discard lockfile formatting churn so the fast-forward never conflicts.
     await git(['checkout', '--', 'package-lock.json']).catch(() => {});
-    await git(['fetch', 'origin', 'main']);
-    await git(['pull', '--ff-only', 'origin', 'main']);
+    try {
+      await git(['fetch', 'origin', 'main']);
+      await git(['pull', '--ff-only', 'origin', 'main']);
+    } catch (error) {
+      return { ok: false, reason: 'pull-failed', before, after: before, error: String(error?.message || error).slice(0, 200) };
+    }
     const after = await getLocalHead();
     let changed = [];
     if (before && after && before !== after) {
       changed = (await git(['diff', '--name-only', before, after])).split(/\r?\n/).filter(Boolean);
     }
+    const electronState = await getElectronState();
     let installed = false;
-    if (depsChanged(changed)) {
+    if (depsChanged(changed) || electronState === 'mismatch') {
+      if (electronState === 'mismatch') {
+        // The running Electron binary lives in node_modules/electron/dist
+        // and Windows will not let npm overwrite it in place. Renaming
+        // the directory is allowed for a running executable, so move it
+        // aside and let the install extract a fresh dist. The renamed
+        // copy is cleaned up on the next start.
+        const distDir = path.join(appDir, 'node_modules', 'electron', 'dist');
+        await rename(distDir, `${distDir}.old-${Date.now()}`).catch(() => {});
+      }
       const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-      await execFileFn(npm, ['install', '--no-audit', '--no-fund'], { cwd: appDir, shell: process.platform === 'win32' });
+      try {
+        await execFileFn(npm, ['install', '--no-audit', '--no-fund'], {
+          cwd: appDir,
+          shell: process.platform === 'win32',
+          timeout: INSTALL_TIMEOUT_MS,
+          maxBuffer: 16 * 1024 * 1024,
+        });
+      } catch (error) {
+        return { ok: false, reason: 'install-failed', before, after, changed, error: String(error?.message || error).slice(0, 200) };
+      }
       installed = true;
+      if ((await getElectronState()) === 'mismatch') {
+        return { ok: false, reason: 'install-failed', before, after, changed, error: 'electron version still mismatched after install' };
+      }
     }
     return { ok: true, before, after, changed, installed };
   }
@@ -211,7 +307,7 @@ function createUpdateChecker({ appDir, execFileFn, fetchFn, version, machine }) 
     });
   }
 
-  return { check, apply, heartbeat, getLocalHead };
+  return { check, apply, heartbeat, getLocalHead, getElectronState, cleanupOldElectronDists };
 }
 
 const updateCheckerApi = {
@@ -219,10 +315,14 @@ const updateCheckerApi = {
   HEARTBEAT_BRANCH,
   HEARTBEAT_PATH,
   CHECK_INTERVAL_MS,
+  INSTALL_TIMEOUT_MS,
+  INSTALL_RETRY_DELAY_MS,
   shortSha,
   dirtyTrackedFiles,
   decideUpdate,
   depsChanged,
+  baseVersion,
+  electronInstallState,
   buildHeartbeat,
   fetchRemoteHead,
   sendHeartbeat,

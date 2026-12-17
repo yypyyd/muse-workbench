@@ -91,11 +91,26 @@
     </div>
   </div>
 
+  <div class="modal-backdrop hidden" id="handbookModalBackdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="handbookModalTitle">
+      <h2 id="handbookModalTitle">工作手册</h2>
+      <p class="muted" id="handbookStatusLine"></p>
+      <textarea id="handbookText" rows="16" readonly style="width:100%;box-sizing:border-box"></textarea>
+      <div class="actions">
+        <button class="btn primary" id="handbookSendBtn">发送手册</button>
+        <button class="btn" id="handbookCopyBtn">复制</button>
+        <button class="btn" id="handbookMarkBtn">标记已发送</button>
+        <button class="btn" id="handbookCloseBtn">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast hidden" id="toast"></div>
   <script src="../state.js"></script>
   <script src="../admin-ai.js"></script>
   <script src="../dispatch-service.js"></script>
   <script src="../gateway.js"></script>
+  <script src="../handbook.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

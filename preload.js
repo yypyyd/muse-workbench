@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('workbench', {
   hideBrowser: () => ipcRenderer.invoke('browser:hide'),
   navigateBrowser: (payload) => ipcRenderer.invoke('browser:navigate', payload),
   browserAction: (payload) => ipcRenderer.invoke('browser:action', payload),
+  sendChatMessage: (payload) => ipcRenderer.invoke('browser:send-chat', payload),
   closeBrowser: (key, tabId) => ipcRenderer.invoke('browser:close', { key, tabId }),
   clearPartition: (partition) => ipcRenderer.invoke('browser:clear-partition', { partition }),
   openExternal: (url) => ipcRenderer.invoke('browser:open-external', { url }),

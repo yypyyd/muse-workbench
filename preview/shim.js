@@ -316,7 +316,8 @@ label,
 confirmCookieImport: async () => ({ written: 3, failed: 0, preview: true}),
 cancelCookieImport: async () => ({ ok: true}),
 
-copyText: async (text) => {
+sendChatMessage: async () => ({ ok: true, verified: true }),
+  copyText: async (text) => {
 clipboardMemory = String(text || '');
 try {
 await navigator.clipboard.writeText(clipboardMemory);

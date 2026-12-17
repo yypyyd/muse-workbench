@@ -54,6 +54,7 @@ const scripts = [
   'admin-ai.js',
   'dispatch-service.js',
   'gateway.js',
+  'handbook.js',
   'preview/shim.js',
   'renderer/app.js',
 ].map((rel) => inlineScript(read(rel))).join('\n');

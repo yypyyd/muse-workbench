@@ -369,6 +369,7 @@ function renderTree() {
       <div class="account-body">
         <span class="chips">
           <span class="chip ${loginChipClass(state.admin.loginStatus)}">Muse 登录 · ${escapeHtml(state.admin.loginStatus)}</span>
+          <span class="chip ${handbookStatus('admin').state === 'sent' ? 'ready' : ''}">${handbookChipText('admin')}</span>
         </span>
       </div>
     </section>`;
@@ -386,6 +387,7 @@ function renderTree() {
           <span class="chip ${loginChipClass(account.loginStatus)}">登录 · ${escapeHtml(account.loginStatus)}</span>
           <span class="chip">${account.platforms.length} 个平台</span>
           <span class="chip ready">${account.platforms.filter((p) => p.regStatus === '可发布').length} 可发布</span>
+          <span class="chip ${handbookStatus(account.id).state === 'sent' ? 'ready' : ''}">${handbookChipText(account.id)}</span>
         </span>
         <div class="account-card-actions">
           <button class="btn small danger-outline" data-delete-account="${account.id}" title="删除此 Muse 账号及其窗口和登录状态">删除此账号</button>
@@ -403,6 +405,7 @@ function renderTree() {
       <div class="account-body">
         <span class="chips">
           <span class="chip ${loginChipClass(state.dev.loginStatus)}">Muse 登录 · ${escapeHtml(state.dev.loginStatus)}</span>
+          <span class="chip ${handbookStatus('dev').state === 'sent' ? 'ready' : ''}">${handbookChipText('dev')}</span>
         </span>
       </div>
     </section>`;
@@ -511,10 +514,12 @@ function renderWorkspaceHead() {
       <button class="platform-btn" data-admin-panel="queue">发布队列</button>
       <button class="platform-btn" data-admin-panel="library">资料库</button>
       <button class="platform-btn" data-admin-panel="conversion">转化记录</button>
+      <button class="platform-btn" id="handbookBtn">Admin 手册 · ${handbookChipText('admin')}</button>
       ${loginControlsHtml(' Admin')}`;
     els.platformRow.querySelectorAll('[data-admin-panel]').forEach((button) => {
       button.addEventListener('click', () => openDrawer(button.dataset.adminPanel));
     });
+    bindHandbookButton('admin');
     bindLoginControls({
       partition: ADMIN_PARTITION,
       key: ADMIN_VIEW_KEY,
@@ -526,7 +531,8 @@ function renderWorkspaceHead() {
 
   if (isDevSelected()) {
     els.currentInfo.innerHTML = '<h2>工匠 · 工作台开发</h2>';
-    els.platformRow.innerHTML = loginControlsHtml(' 工匠');
+    els.platformRow.innerHTML = `<button class="platform-btn" id="handbookBtn">工匠手册 · ${handbookChipText('dev')}</button>` + loginControlsHtml(' 工匠');
+    bindHandbookButton('dev');
     bindLoginControls({
       partition: DEV_PARTITION,
       key: DEV_VIEW_KEY,
@@ -549,7 +555,8 @@ function renderWorkspaceHead() {
 
   // Platform shortcuts are intentionally not shown in the window header;
   // platform data stays in the background for dispatch/settings/queue.
-  els.platformRow.innerHTML = loginControlsHtml(` ${account.name}`);
+  els.platformRow.innerHTML = `<button class="platform-btn" id="handbookBtn">工作手册 · ${handbookChipText(account.id)}</button>` + loginControlsHtml(` ${account.name}`);
+  bindHandbookButton(account.id);
   bindLoginControls({
     partition: partitionFor(account),
     key: viewKeyFor(account),
@@ -804,11 +811,18 @@ function buildInstruction({ account, platform, goal, detail, angle, settings }) 
   const registration = platform.regStatus === '可发布' || platform.regStatus === '已注册'
     ? `- 平台账号状态：${platform.regStatus}${platform.handle ? `，账号名：${platform.handle}` : ''}。`
     : `- 平台账号当前状态为「${platform.regStatus}」。先用邮箱别名 ${account.emailAlias} 注册 ${platform.name} 账号（用我域名邮箱别名，不用临时邮箱、不绑手机号；如果平台强制要求手机号或人机验证，暂停并回报我，不要绕过验证）。注册完成后先回报账号名，再继续发布。`;
-  return `${account.name} → ${platform.name}
+  const handbook = window.Handbook.buildAccountHandbook({ account, settings });
+  const handbookHash = window.Handbook.handbookHash(handbook);
+  const handbookSynced = account.briefSentHash === handbookHash;
+  const handbookPrefix = handbookSynced
+    ? ''
+    : `【工作手册未同步】请先把下面这份工作手册保存到你的 AGENTS.md，再执行本条任务：\n\n${handbook}\n\n---\n\n`;
+  return `${handbookPrefix}${account.name} → ${platform.name}
 
 你是顶层 Muse 账号「${account.name}」，定位是${account.role}，负责多个推广平台。这次只处理 ${platform.name} 这一个平台，在你自己的嵌入浏览器窗口中完成。
 
 推广目标：${goal}
+工作手册：v${handbookHash}${handbookSynced ? '（已同步）' : '（见上方手册）'}
 ${detail ? `补充要求：${detail}\n` : ''}
 内容差异化（重要，不要写成与其他账号/平台一样的稿子）：
 - 本条子任务的专属角度：${angle}
@@ -831,6 +845,137 @@ ${facts}
 
 完成后回报：
 - 发布链接、平台账号名、发布时间；如果失败或被要求人工验证，回报具体原因，我会在工作台里更新状态。`;
+}
+
+
+// --- Work handbooks (AGENTS.md briefs) --------------------------------------
+// kind: 'admin' | 'dev' | account id. Admin, 工匠 and each promotion
+// account have separate handbooks; the content hash is the version.
+
+let handbookKind = 'admin';
+let handbookSending = false;
+
+function handbookOwner(kind) {
+  if (kind === 'admin') return state.admin;
+  if (kind === 'dev') return state.dev;
+  return state.accounts.find((a) => a.id === Number(kind)) || null;
+}
+
+function handbookOwnerName(kind) {
+  const owner = handbookOwner(kind);
+  return owner ? owner.name : '';
+}
+
+function handbookText(kind) {
+  const HB = window.Handbook;
+  if (kind === 'admin') return HB.buildAdminHandbook({ settings: state.settings, accounts: state.accounts });
+  if (kind === 'dev') return HB.buildDevHandbook();
+  const account = handbookOwner(kind);
+  return account ? HB.buildAccountHandbook({ account, settings: state.settings }) : '';
+}
+
+function handbookStatus(kind) {
+  const owner = handbookOwner(kind);
+  const hash = window.Handbook.handbookHash(handbookText(kind));
+  if (!owner || !owner.briefSentHash) return { state: 'unsent', hash };
+  return { state: owner.briefSentHash === hash ? 'sent' : 'stale', hash };
+}
+
+function handbookChipText(kind) {
+  const status = handbookStatus(kind);
+  if (status.state === 'sent') return `手册已发送 v${status.hash}`;
+  if (status.state === 'stale') return '手册待更新';
+  return '手册待发送';
+}
+
+function markHandbookSent(kind) {
+  const owner = handbookOwner(kind);
+  if (!owner) return;
+  owner.briefSentHash = window.Handbook.handbookHash(handbookText(kind));
+  owner.briefSentAt = new Date().toISOString();
+  scheduleSave();
+  renderAll();
+  syncBrowserLayout();
+}
+
+function openHandbookModal(kind) {
+  handbookKind = kind;
+  const status = handbookStatus(kind);
+  els.handbookModalTitle.textContent = `工作手册 · ${handbookOwnerName(kind)}`;
+  els.handbookStatusLine.textContent = status.state === 'sent'
+    ? `已发送 v${status.hash}`
+    : status.state === 'stale' ? '手册待更新' : '手册待发送';
+  els.handbookText.value = window.Handbook.wrapForSend(handbookText(kind), handbookOwnerName(kind));
+  els.handbookModalBackdrop.classList.remove('hidden');
+}
+
+function closeHandbookModal() {
+  els.handbookModalBackdrop.classList.add('hidden');
+}
+
+function bindHandbookButton(kind) {
+  $('#handbookBtn')?.addEventListener('click', () => openHandbookModal(kind));
+}
+
+async function waitForViewLoad(viewKey, timeoutMs = 30000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const payload = browserStates.get(viewKey);
+    if (payload && payload.loading === false && /^https?:/.test(payload.url || '')) return true;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return false;
+}
+
+// Open a fresh Muse chat in the owner's window and send the handbook so
+// the receiving Muse saves it as its AGENTS.md. Any failure falls back
+// to clipboard + manual mark.
+async function sendHandbook(kind) {
+  if (handbookSending) return;
+  const owner = handbookOwner(kind);
+  if (!owner) return;
+  handbookSending = true;
+  try {
+    const HB = window.Handbook;
+    const text = HB.wrapForSend(handbookText(kind), handbookOwnerName(kind));
+    const hash = HB.handbookHash(handbookText(kind));
+    const marker = `工作手册 · ${handbookOwnerName(kind)} · v${hash}`;
+    selection = kind === 'admin' ? 'admin' : kind === 'dev' ? 'dev' : Number(kind);
+    if (typeof selection === 'number') {
+      selectedAccountId = selection;
+      selectedPlatformId = currentAccount()?.platforms[0]?.id ?? null;
+    }
+    renderAll();
+    syncBrowserLayout();
+    toast(`正在给 ${handbookOwnerName(kind)} 发送工作手册…`);
+    const key = activeViewKey();
+    const partition = activePartition();
+    const tab = newTab(MUSE_LOGIN_URL) || activeTab(key);
+    if (!tab || !key || !partition) throw new Error('no-tab');
+    tab.url = MUSE_LOGIN_URL;
+    persistTabs(key);
+    renderTabs();
+    syncBrowserLayout();
+    await api.navigateBrowser({ key, tabId: tab.id, partition, url: MUSE_LOGIN_URL }).catch(() => null);
+    await waitForViewLoad(`${key}::${tab.id}`);
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const result = await api.sendChatMessage({ key, tabId: tab.id, text, marker }).catch(() => null);
+    if (result && result.ok) {
+      markHandbookSent(kind);
+      closeHandbookModal();
+      toast(result.verified
+        ? `工作手册已发送给 ${handbookOwnerName(kind)}（已确认出现在对话中）`
+        : `工作手册已发送给 ${handbookOwnerName(kind)}，请看一眼对话确认`);
+    } else {
+      await api.copyText(text).catch(() => {});
+      openHandbookModal(kind);
+      toast('自动发送没成功，手册已复制到剪贴板：粘贴到对话发送后，点「标记已发送」');
+    }
+  } catch {
+    toast('发送手册失败，可在手册窗口复制后手动发送');
+  } finally {
+    handbookSending = false;
+  }
 }
 
 function openDrawer(panel) {
@@ -1379,6 +1524,7 @@ function renderSettingsPanel() {
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoStartInput" ${state.settings.autoStart !== false ? 'checked' : ''}> 开机自动启动工作台</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoPullInput" ${state.settings.autoPull !== false ? 'checked' : ''}> 源码运行自动拉取 GitHub 更新</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoSendHandbookInput" ${state.settings.autoSendHandbook !== false ? 'checked' : ''}> 导入 Cookie 后自动发送工作手册</label></div>
       </div>
       <div class="form-grid" style="margin-top:8px">
         <div class="field"><label title="仅限本仓库 Contents 读写权限的细粒度令牌；加密保存在本机">更新心跳令牌</label><input id="heartbeatTokenInput" type="password" autocomplete="off" placeholder="粘贴令牌后点保存；留空保存则清除"></div>
@@ -1453,6 +1599,7 @@ function renderSettingsPanel() {
     state.settings.autoStart = $('#autoStartInput').checked;
     state.settings.autoUpdate = $('#autoUpdateInput').checked;
     state.settings.autoPull = $('#autoPullInput').checked;
+    state.settings.autoSendHandbook = $('#autoSendHandbookInput').checked;
     scheduleSave();
     toast('直接运行设置已保存');
   });
@@ -1639,6 +1786,9 @@ async function addAccount() {
       renderAll();
       syncBrowserLayout();
       toast(`已导入 Cookie 并创建 ${account.name}，已打开它自己的单窗口（独立分区，默认 ${account.platforms.length} 个平台）`);
+      if (state.settings.autoSendHandbook !== false) {
+        setTimeout(() => { sendHandbook(account.id).catch(() => {}); }, 1200);
+      }
     },
     onCanceled: async () => {
       finish();
@@ -2303,6 +2453,17 @@ function bindEvents() {
   });
 
   els.cookieConfirmBtn.addEventListener('click', confirmCookieImport);
+  els.handbookCloseBtn.addEventListener('click', closeHandbookModal);
+  els.handbookCopyBtn.addEventListener('click', async () => {
+    await api.copyText(els.handbookText.value).catch(() => {});
+    toast('工作手册已复制');
+  });
+  els.handbookMarkBtn.addEventListener('click', () => {
+    markHandbookSent(handbookKind);
+    closeHandbookModal();
+    toast('已标记手册发送状态');
+  });
+  els.handbookSendBtn.addEventListener('click', () => { sendHandbook(handbookKind).catch(() => {}); });
   els.cookieCancelBtn.addEventListener('click', cancelCookieImport);
   els.cookieModalBackdrop.addEventListener('click', (event) => {
     if (event.target === els.cookieModalBackdrop) cancelCookieImport();
@@ -2331,6 +2492,14 @@ function bindEvents() {
       updatePill.hidden = false;
       updatePill.disabled = true;
       updatePill.textContent = '本地有未提交改动，自动更新已暂停';
+    } else if (status.state === 'install-pending') {
+      updatePill.hidden = false;
+      updatePill.disabled = false;
+      updatePill.textContent = '依赖待安装，点击重试';
+    } else if (status.state === 'install-failed' || status.state === 'update-failed' || status.state === 'pull-failed') {
+      updatePill.hidden = false;
+      updatePill.disabled = false;
+      updatePill.textContent = '更新失败，点击重试';
     } else if (status.state === 'updated') {
       updatePill.hidden = false;
       updatePill.disabled = true;
@@ -2417,6 +2586,14 @@ async function init() {
     cookieModalBody: $('#cookieModalBody'),
     cookieConfirmBtn: $('#cookieConfirmBtn'),
     cookieCancelBtn: $('#cookieCancelBtn'),
+    handbookModalBackdrop: $('#handbookModalBackdrop'),
+    handbookModalTitle: $('#handbookModalTitle'),
+    handbookStatusLine: $('#handbookStatusLine'),
+    handbookText: $('#handbookText'),
+    handbookSendBtn: $('#handbookSendBtn'),
+    handbookCopyBtn: $('#handbookCopyBtn'),
+    handbookMarkBtn: $('#handbookMarkBtn'),
+    handbookCloseBtn: $('#handbookCloseBtn'),
   });
 
   let migrated = false;

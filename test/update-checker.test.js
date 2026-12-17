@@ -5,6 +5,8 @@ const {
   dirtyTrackedFiles,
   decideUpdate,
   depsChanged,
+  electronInstallState,
+  INSTALL_TIMEOUT_MS,
   buildHeartbeat,
   sendHeartbeat,
   createUpdateChecker,
@@ -93,6 +95,73 @@ async function main() {
   });
   assert.equal((await etagChecker.check()).state, 'up-to-date');
   assert.equal((await etagChecker.check()).state, 'up-to-date');
+
+  // Electron install state: a pulled checkout whose installed Electron
+  // lags package.json still owes an install.
+  assert.equal(electronInstallState({ desiredSpec: '^45.8.1', installedVersion: '45.8.1', packageReadable: true }), 'ok');
+  assert.equal(electronInstallState({ desiredSpec: '^45.8.1', installedVersion: '35.7.5', packageReadable: true }), 'mismatch');
+  assert.equal(electronInstallState({ desiredSpec: '^45.8.1', installedVersion: '', packageReadable: true }), 'mismatch');
+  assert.equal(electronInstallState({ desiredSpec: '^45.8.1', installedVersion: '35.7.5', packageReadable: false }), 'unknown');
+  assert.equal(electronInstallState({ desiredSpec: '', installedVersion: '', packageReadable: true }), 'unknown');
+
+  // Install-pending: shas match but Electron is stale -> check reports
+  // install-pending and apply installs (with the long install timeout)
+  // after renaming the running dist aside.
+  let installedElectron = '35.7.5';
+  const installCalls = [];
+  const renameCalls = [];
+  const pendingChecker = createUpdateChecker({
+    appDir: '/tmp/checkout',
+    execFileFn: async (cmd, args, opts) => {
+      installCalls.push({ cmd, args, opts });
+      if (String(cmd).startsWith('npm')) {
+        installedElectron = '45.8.1';
+        return { stdout: '' };
+      }
+      return { stdout: args[0] === 'status' ? '' : 'samesha\n' };
+    },
+    fetchFn: async () => ({ ok: true, json: async () => ({ sha: 'samesha' }) }),
+    version: '0.4.9',
+    machine: 'PC-1',
+    readFileFn: async (file) => {
+      if (file.endsWith('node_modules/electron/package.json') || file.endsWith('node_modules\\electron\\package.json')) {
+        return JSON.stringify({ version: installedElectron });
+      }
+      if (file.endsWith('package.json')) return JSON.stringify({ devDependencies: { electron: '^45.8.1' } });
+      throw new Error('missing');
+    },
+    renameFn: async (from, to) => { renameCalls.push([from, to]); },
+  });
+  assert.equal((await pendingChecker.check()).state, 'install-pending');
+  const pendingApplied = await pendingChecker.apply();
+  assert.equal(pendingApplied.ok, true);
+  assert.equal(pendingApplied.installed, true);
+  assert.equal(renameCalls.length, 1);
+  const npmCall = installCalls.find((c) => String(c.cmd).startsWith('npm'));
+  assert.equal(npmCall.opts.timeout, INSTALL_TIMEOUT_MS);
+  assert.equal((await pendingChecker.check()).state, 'up-to-date');
+
+  // A failed install reports install-failed instead of throwing, so the
+  // next cycle can retry instead of believing it is up to date.
+  const failingChecker = createUpdateChecker({
+    appDir: '/tmp/checkout',
+    execFileFn: async (cmd, args) => {
+      if (String(cmd).startsWith('npm')) throw new Error('ETIMEDOUT');
+      return { stdout: args[0] === 'status' ? '' : 'samesha\n' };
+    },
+    fetchFn: async () => ({ ok: true, json: async () => ({ sha: 'samesha' }) }),
+    version: '0.4.9',
+    machine: 'PC-1',
+    readFileFn: async (file) => {
+      if (file.includes('node_modules')) return JSON.stringify({ version: '35.7.5' });
+      return JSON.stringify({ devDependencies: { electron: '^45.8.1' } });
+    },
+    renameFn: async () => {},
+  });
+  const failedApplied = await failingChecker.apply();
+  assert.equal(failedApplied.ok, false);
+  assert.equal(failedApplied.reason, 'install-failed');
+  assert.equal((await failingChecker.check()).state, 'install-pending');
 
   console.log('UPDATE_CHECKER_TEST_OK');
 }

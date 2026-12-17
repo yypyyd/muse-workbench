@@ -74,7 +74,7 @@
   "name": "muse-desktop-workbench",
   "private": true,
   "scripts": {
-    "check": "node --check main.js && node --check preload.js && node --check cookies.js && node --check state.js && node --check admin-ai.js && node --check secret-store.js && node --check dispatch-service.js && node --check gateway.js && node --check gateway-store.js && node --check gateway-manager.js && node --check renderer/app.js && node --check test/state.test.js && node --check test/admin-ai.test.js && node --check test/dispatch-service.test.js && node --check test/gateway.test.js && node --check test/cookies.test.js && node --check preview/verify-preview.js && node --check scripts/decode-icon.js && node --check update-checker.js && node --check test/update-checker.test.js",
+    "check": "node --check main.js && node --check preload.js && node --check cookies.js && node --check state.js && node --check admin-ai.js && node --check secret-store.js && node --check dispatch-service.js && node --check gateway.js && node --check gateway-store.js && node --check gateway-manager.js && node --check renderer/app.js && node --check test/state.test.js && node --check test/admin-ai.test.js && node --check test/dispatch-service.test.js && node --check test/gateway.test.js && node --check test/cookies.test.js && node --check preview/verify-preview.js && node --check scripts/decode-icon.js && node --check update-checker.js && node --check handbook.js && node --check test/handbook.test.js && node --check test/update-checker.test.js",
     "dist:win": "node scripts/decode-icon.js && electron-builder --win nsis zip --x64",
     "dist:win:nsis": "node scripts/decode-icon.js && electron-builder --win nsis --x64",
     "dist:win:zip": "node scripts/decode-icon.js && electron-builder --win zip --x64",
@@ -82,10 +82,10 @@
     "preview": "node preview/build-preview.js",
     "smoke": "MUSE_WORKBENCH_SMOKE=1 electron --no-sandbox .",
     "start": "electron .",
-    "test": "node test/state.test.js && node test/admin-ai.test.js && node test/dispatch-service.test.js && node test/gateway.test.js && node test/cookies.test.js && node test/update-checker.test.js",
+    "test": "node test/state.test.js && node test/admin-ai.test.js && node test/dispatch-service.test.js && node test/gateway.test.js && node test/cookies.test.js && node test/update-checker.test.js && node test/handbook.test.js",
     "icon": "node scripts/decode-icon.js"
   },
-  "version": "0.4.9",
+  "version": "0.5.0",
   "dependencies": {
     "electron-updater": "^6.8.11"
   }

@@ -8,7 +8,7 @@ const { parseCookieFile } = require('./cookies');
 const AdminAI = require('./admin-ai');
 const Gateway = require('./gateway');
 const { createSecretStore, createTokenStore } = require('./secret-store');
-const { createUpdateChecker, CHECK_INTERVAL_MS, shortSha } = require('./update-checker');
+const { createUpdateChecker, CHECK_INTERVAL_MS, INSTALL_RETRY_DELAY_MS, shortSha } = require('./update-checker');
 const { createGatewayStore } = require('./gateway-store');
 const { createGatewayManager } = require('./gateway-manager');
 
@@ -93,6 +93,7 @@ function withVersion(status) {
 }
 let updateTimer = null;
 let updateInFlight = false;
+let lastInstallFailureAt = 0;
 
 function sendUpdateStatus() {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -116,11 +117,13 @@ async function runUpdateCycle({ manual = false } = {}) {
     const result = await updateChecker.check(token);
     updateStatus = { ...result, checkedAt: new Date().toISOString() };
     sendUpdateStatus();
-    if (result.state === 'update-available' && (settings.autoPull || manual)) {
+    const installRetryDue = manual || Date.now() - lastInstallFailureAt >= INSTALL_RETRY_DELAY_MS;
+    if ((result.state === 'update-available' || result.state === 'install-pending') && (settings.autoPull || manual) && installRetryDue) {
       updateStatus = { ...updateStatus, state: 'updating' };
       sendUpdateStatus();
       const applied = await updateChecker.apply();
       if (applied.ok) {
+        lastInstallFailureAt = 0;
         updateStatus = {
           state: 'updated',
           localSha: applied.after,
@@ -136,13 +139,14 @@ async function runUpdateCycle({ manual = false } = {}) {
           setTimeout(() => { app.relaunch(); app.exit(0); }, 1200);
         }
       } else {
+        if (applied.reason === 'install-failed') lastInstallFailureAt = Date.now();
         updateStatus = { ...updateStatus, state: applied.reason || 'update-failed' };
         sendUpdateStatus();
       }
     }
     return withVersion(updateStatus);
   } catch {
-    updateStatus = { ...updateStatus, state: 'check-failed' };
+    updateStatus = { ...updateStatus, state: updateStatus.state === 'updating' ? 'update-failed' : 'check-failed' };
     sendUpdateStatus();
     return withVersion(updateStatus);
   } finally {
@@ -165,6 +169,7 @@ function startUpdateLoop() {
     safeStorage,
     fileName: 'heartbeat-token.json',
   });
+  updateChecker.cleanupOldElectronDists().catch(() => {});
   setTimeout(() => { runUpdateCycle().then(() => sendHeartbeatNow()); }, 5000);
   updateTimer = setInterval(() => { runUpdateCycle(); }, CHECK_INTERVAL_MS);
   updateTimer.unref?.();
@@ -733,6 +738,38 @@ function createWindow() {
         if (!(probe.tabs.afterAdd === probe.tabs.before + 1 && probe.tabs.afterClose === probe.tabs.before)) {
           throw new Error(`tab probe failed: ${JSON.stringify(probe.tabs)}`);
         }
+        // Handbook: modal opens with AGENTS.md content, mark-sent flips
+        // the status, and the auto-send API is exposed.
+        probe.handbook = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const apiReady = Boolean(window.workbench?.sendChatMessage);
+          document.querySelector('#handbookBtn')?.click();
+          await wait(300);
+          const modalOpen = !document.querySelector('#handbookModalBackdrop')?.classList.contains('hidden');
+          const text = document.querySelector('#handbookText')?.value || '';
+          const statusBefore = document.querySelector('#handbookStatusLine')?.textContent || '';
+          document.querySelector('#handbookMarkBtn')?.click();
+          await wait(300);
+          const chipText = [...document.querySelectorAll('.chip')].map((c) => c.textContent).join('|');
+          return {
+            apiReady,
+            modalOpen,
+            hasAgents: text.includes('AGENTS.md'),
+            hasMarker: text.startsWith('工作手册 ·'),
+            statusBefore,
+            chipSent: chipText.includes('手册已发送'),
+          };
+        })()`);
+        if (process.env.MUSE_WORKBENCH_SCREENSHOT) {
+          await mainWindow.webContents.executeJavaScript(`document.querySelector('#handbookBtn')?.click()`);
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          const handbookImage = await mainWindow.webContents.capturePage();
+          await fs.writeFile(process.env.MUSE_WORKBENCH_SCREENSHOT.replace(/\.png$/i, '-handbook.png'), handbookImage.toPNG());
+          await mainWindow.webContents.executeJavaScript(`document.querySelector('#handbookCloseBtn')?.click()`);
+        }
+        if (!probe.handbook.apiReady || !probe.handbook.modalOpen || !probe.handbook.hasAgents || !probe.handbook.hasMarker || !probe.handbook.chipSent) {
+          throw new Error(`handbook probe failed: ${JSON.stringify(probe.handbook)}`);
+        }
         closeView('smoke:smoke');
         const ses = session.fromPartition('persist:muse-smoke-test');
         await ses.clearStorageData();
@@ -851,6 +888,65 @@ ipcMain.handle('browser:action', async (_event, { key, tabId, action } = {}) => 
   }
   sendBrowserState(viewKey);
   return { ok: true };
+});
+
+// Send a text message into the Muse chat composer of one embedded view:
+// focus the composer, paste via real key events (React-safe), press Enter,
+// then verify the marker line shows up in the page. Used to deliver work
+// handbooks to new Muse sessions. Falls back to ok:false so the renderer
+// can offer clipboard + manual paste instead.
+ipcMain.handle('browser:send-chat', async (_event, { key, tabId, text, marker } = {}) => {
+  const viewKey = tabViewKey(key, tabId);
+  const entry = views.get(viewKey);
+  const wc = liveWebContents(entry);
+  if (!wc || !text) return { ok: false, reason: 'view-not-open' };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  try {
+    wc.focus();
+    let rect = null;
+    for (let attempt = 0; attempt < 20 && !rect; attempt += 1) {
+      rect = await wc.executeJavaScript(`(() => {
+        const candidates = [...document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]')];
+        const visible = candidates.find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 80 && r.height > 10 && r.bottom > 0 && r.top < innerHeight;
+        });
+        if (!visible) return null;
+        const r = visible.getBoundingClientRect();
+        return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + r.height / 2) };
+      })()`).catch(() => null);
+      if (!rect) await sleep(500);
+    }
+    if (!rect) return { ok: false, reason: 'composer-not-found' };
+    wc.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+    await sleep(250);
+    clipboard.writeText(String(text));
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'v', modifiers: ['control'] });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'v', modifiers: ['control'] });
+    await sleep(600);
+    const pasted = await wc.executeJavaScript(`(() => {
+      const el = document.activeElement;
+      const value = el && ('value' in el ? el.value : el.textContent) || '';
+      return value.length > 20;
+    })()`).catch(() => false);
+    if (!pasted) return { ok: false, reason: 'paste-failed' };
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    let verified = false;
+    if (marker) {
+      for (let attempt = 0; attempt < 24 && !verified; attempt += 1) {
+        await sleep(500);
+        verified = await wc.executeJavaScript(
+          `document.body && document.body.innerText.includes(${JSON.stringify(String(marker))})`,
+        ).catch(() => false);
+      }
+    }
+    sendBrowserState(viewKey);
+    return { ok: true, verified };
+  } catch {
+    return { ok: false, reason: 'send-failed' };
+  }
 });
 
 ipcMain.handle('browser:close', (_event, { key, tabId } = {}) => ({

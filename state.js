@@ -51,6 +51,9 @@ function emptySettings() {
     // Source runs poll GitHub and fast-forward themselves (clean tree
     // only), so a pushed fix lands locally without a manual pull.
     autoPull: true,
+    // After a Cookie import creates an account, send its work handbook
+    // (AGENTS.md brief) into the new Muse chat automatically.
+    autoSendHandbook: true,
   };
 }
 
@@ -87,6 +90,8 @@ function createAccount(seq, domain, allocId) {
     emailAlias: `muse${seq}@${domain || '你的域名'}`,
     dailyLimit: 3,
     loginStatus: '未登录',
+    briefSentHash: '',
+    briefSentAt: '',
     lastUrl: '',
     tabs: [],
     activeTabIndex: 0,
@@ -177,6 +182,8 @@ function createAdmin() {
     name: 'Admin',
     note: '管理工作台：总览、广播派单、资料库、发布队列、转化记录与账号管理。Admin 不参与推广广播。',
     loginStatus: '未登录',
+    briefSentHash: '',
+    briefSentAt: '',
     lastUrl: '',
     tabs: [],
     activeTabIndex: 0,
@@ -194,6 +201,8 @@ function createDev() {
   return {
     name: '工匠',
     loginStatus: '未登录',
+    briefSentHash: '',
+    briefSentAt: '',
     lastUrl: '',
     tabs: [],
     activeTabIndex: 0,
@@ -375,6 +384,8 @@ function migrateState(loaded, allocId, regenerateInstruction) {
       note: String(raw?.note || ''),
       role: String(raw?.role || preset.role),
       persona: String(raw?.persona || preset.persona),
+        briefSentHash: String(raw?.briefSentHash || ''),
+        briefSentAt: String(raw?.briefSentAt || ''),
       emailAlias: String(raw?.emailAlias || `muse${seq}@${settings.domain || '你的域名'}`),
       dailyLimit: Math.max(0, Number(raw?.dailyLimit) || 3),
       loginStatus: String(raw?.loginStatus || raw?.museLoginStatus || '未登录'),
@@ -394,6 +405,8 @@ function migrateState(loaded, allocId, regenerateInstruction) {
   };
   admin.name = String(admin.name || 'Admin');
   admin.loginStatus = String(admin.loginStatus || '未登录');
+  admin.briefSentHash = String(admin.briefSentHash || '');
+  admin.briefSentAt = String(admin.briefSentAt || '');
   admin.lastUrl = String(admin.lastUrl || '');
   Object.assign(admin, normalizeTabs(admin.tabs, admin.lastUrl, admin.activeTabIndex));
   admin.gateway = normalizeGatewayConfig(admin.gateway, 18081);
@@ -404,6 +417,8 @@ function migrateState(loaded, allocId, regenerateInstruction) {
   };
   dev.name = String(dev.name || '工匠');
   dev.loginStatus = String(dev.loginStatus || '未登录');
+  dev.briefSentHash = String(dev.briefSentHash || '');
+  dev.briefSentAt = String(dev.briefSentAt || '');
   dev.lastUrl = String(dev.lastUrl || '');
   Object.assign(dev, normalizeTabs(dev.tabs, dev.lastUrl, dev.activeTabIndex));
 
