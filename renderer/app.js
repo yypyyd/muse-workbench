@@ -819,7 +819,7 @@ function buildInstruction({ account, platform, goal, detail, angle, settings }) 
     : '- 资料库尚未填写：先向我确认中转站名称、网址、主推模型和价格，不要自行编造任何价格、模型或活动信息。';
   const registration = platform.regStatus === '可发布' || platform.regStatus === '已注册'
     ? `- 平台账号状态：${platform.regStatus}${platform.handle ? `，账号名：${platform.handle}` : ''}。`
-    : `- 平台账号当前状态为「${platform.regStatus}」。先注册 ${platform.name} 账号：用你自己能用的邮箱和方式完成注册，不需要我提供邮箱、账号或密码。遇到手机号或人机验证时先按页面流程自行处理，处理不了再回报卡在哪一步。注册完成后先回报账号名和注册邮箱，再继续发布。`;
+    : `- 平台账号当前状态为「${platform.regStatus}」。先注册 ${platform.name} 账号：用你自己能用的邮箱和方式完成注册，不需要我提供邮箱、账号或密码；注册类任务优先使用临时邮箱/一次性邮箱自行完成，不要向我索要真实邮箱。遇到手机号或人机验证时先按页面流程自行处理，处理不了再回报卡在哪一步。注册完成后先回报账号名和注册邮箱，再继续发布。`;
   const handbook = window.Handbook.resolveAccountHandbook({ account, settings: settings || state.settings });
   const handbookHash = handbook.hash;
   // A configured custom source that is not fetched yet must not fall back to
