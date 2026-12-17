@@ -43,9 +43,8 @@
     <section class="workspace">
       <div class="workspace-head">
         <div class="current-info" id="currentInfo"></div>
+        <div class="platform-row" id="platformRow"></div>
       </div>
-
-      <div class="platform-row" id="platformRow"></div>
 
       <div class="tab-bar" id="tabBar" aria-label="浏览器标签页"></div>
 
@@ -53,7 +52,7 @@
         <button class="icon-btn" id="backBtn" title="后退">←</button>
         <button class="icon-btn" id="forwardBtn" title="前进">→</button>
         <button class="icon-btn" id="reloadBtn" title="刷新">↻</button>
-        <input id="addressInput" class="address" type="text" spellcheck="false" placeholder="输入网址后按回车，在当前 Admin / 账号的嵌入浏览器中打开">
+        <input id="addressInput" class="address" type="text" spellcheck="false" placeholder="输入网址">
         <button class="btn small" id="goBtn">打开</button>
         <button class="btn small" id="externalBtn">外部浏览器</button>
         <button class="btn small" id="forceReloadBtn" title="清 HTTP 缓存并强制重载（不清除登录状态）">清缓存重载</button>
@@ -63,7 +62,6 @@
       <div class="browser-stage" id="browserStage">
         <div class="stage-placeholder" id="stagePlaceholder">
           <h3>还没有 Muse 窗口</h3>
-          <p>全新工作台只有 Admin。点击左上角「+ 新增 Muse」选择并导入 Cookie，导入成功后才会出现这个 Muse 的账号卡片和单窗口（独立分区）；取消或导入失败不会创建账号。</p>
         </div>
       </div>
       <div class="statusbar" id="statusBar">就绪</div>
@@ -76,7 +74,6 @@
     <div class="drawer-head">
       <div>
         <h2 id="drawerTitle">面板</h2>
-        <p id="drawerSubtitle"></p>
       </div>
       <button class="icon-btn" id="closeDrawerBtn" title="关闭">×</button>
     </div>

@@ -123,12 +123,12 @@ h1, h2, h3, p { margin: 0; }
 
 .workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #0d141d; }
 .workspace-head {
-  display: flex; justify-content: space-between; align-items: center; gap: 16px;
-  padding: 13px 16px 9px;
+  display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap;
+  padding: 10px 16px 8px;
 }
-.current-info h2 { font-size: 19px; }
+.current-info h2 { font-size: 19px; white-space: nowrap; }
 .current-info p { color: var(--muted); font-size: 12.5px; margin-top: 4px; max-width: 980px; }
-.platform-row { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 16px 10px; }
+.platform-row { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .platform-btn {
   border: 1px solid var(--border); background: var(--panel); color: var(--text);
   border-radius: 999px; padding: 7px 12px; cursor: pointer;
@@ -228,7 +228,6 @@ h1, h2, h3, p { margin: 0; }
   padding: 18px 20px; border-bottom: 1px solid var(--border);
 }
 .drawer-head h2 { font-size: 20px; }
-.drawer-head p { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
 .drawer-body { overflow-y: auto; padding: 18px 20px 28px; }
 .panel-section {
   border: 1px solid var(--border); border-radius: var(--radius);
