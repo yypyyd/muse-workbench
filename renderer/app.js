@@ -1150,13 +1150,12 @@ function selectedDispatchAccountIds() {
 }
 
 function createTasksFromPlan(plan, source) {
-  const { tasks } = DispatchService.createDispatch(state, {
+  return DispatchService.createDispatch(state, {
     plan,
     source,
     allocId: nextId,
     buildInstruction,
   });
-  return tasks;
 }
 
 function createDispatch() {
@@ -1182,10 +1181,10 @@ function createDispatch() {
     toast('所选账号没有可派单的平台绑定');
     return;
   }
-  const tasks = createTasksFromPlan({ goal, detail, rows }, 'manual');
+  const { tasks, skipped = [] } = createTasksFromPlan({ goal, detail, rows }, 'manual');
   scheduleSave();
   renderAll();
-  toast(`Admin 已广播：生成 ${tasks.length} 条子任务`);
+  toast(`Admin 已广播：生成 ${tasks.length} 条子任务${skipped.length ? `，跳过 ${skipped.length} 条重复` : ''}`);
   if (state.settings.autoDeliverTasks !== false) {
     deliverTasks(tasks.map((t) => t.id));
   } else {
@@ -2030,8 +2029,7 @@ function renderAdminAiPanel() {
       let tabId = adminTabId();
       const tab = activeTab(ADMIN_VIEW_KEY);
       if (!tab || !/muse\.ai/.test(tab.url || '')) {
-        tabId = await openBrowserTab(ADMIN_VIEW_KEY, CLAUDE_HOME_URL);
-        await waitForViewLoad(ADMIN_VIEW_KEY, tabId, 30000);
+        tabId = await openChatTab(ADMIN_VIEW_KEY, MUSE_LOGIN_URL);
       }
       const sent = await api.sendChatMessage({
         key: ADMIN_VIEW_KEY, tabId, text: pack, marker: '工作台上下文 JSON',
@@ -2195,8 +2193,17 @@ async function confirmPendingPlan() {
   aiBusy = true;
   if (drawerPanel === 'gateway') renderGatewayPanel(); else renderAdminAiPanel();
   try {
-    const tasks = createTasksFromPlan(plan, source === 'local' ? 'local-command' : source === 'admin-claude' ? 'admin-claude-bridge' : source === 'gateway' ? 'admin-gateway' : 'admin-ai');
+    const { tasks, skipped = [] } = createTasksFromPlan(plan, source === 'local' ? 'local-command' : source === 'admin-claude' ? 'admin-claude-bridge' : source === 'gateway' ? 'admin-gateway' : 'admin-ai');
+    if (!tasks.length) {
+      pendingPlan = null;
+      appendAdminChat('assistant', `这条计划的 ${skipped.length} 条子任务与队列中未完成的任务重复，已跳过，没有重复下达。`);
+      scheduleSave();
+      renderAll();
+      toast('计划与现有任务重复，已跳过');
+      return;
+    }
     let draftNote = plan.rows.some((row) => row.draftContent) ? `，含 ${plan.rows.filter((row) => row.draftContent).length} 条计划草稿已写入待确认` : '';
+    if (skipped.length) draftNote += `；跳过 ${skipped.length} 条重复子任务`;
     if (wantDrafts && aiConfigured()) {
       try {
         const personaById = new Map(state.accounts.map((a) => [a.id, a.persona]));
@@ -2241,6 +2248,20 @@ async function confirmPendingPlan() {
 
 let taskDelivering = false;
 
+async function openChatTab(key, url) {
+  const partition = key === ADMIN_VIEW_KEY ? ADMIN_PARTITION : key === DEV_VIEW_KEY ? DEV_PARTITION : partitionFor(currentAccount());
+  const tab = newTab(url) || activeTab(key);
+  if (!tab) throw new Error('无法打开新标签');
+  tab.url = url;
+  persistTabs(key);
+  renderTabs();
+  syncBrowserLayout();
+  await api.navigateBrowser({ key, tabId: tab.id, partition, url }).catch(() => null);
+  await waitForViewLoad(`${key}::${tab.id}`);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  return tab.id;
+}
+
 function deliveryLabel(status) {
   return { '未投递': '待下达', '投递中': '下达中', '已投递': '已下达', '投递失败': '下达失败' }[status] || '待下达';
 }
@@ -2280,8 +2301,7 @@ async function deliverTasks(taskIds) {
       const key = viewKeyFor(account);
       let tabId;
       try {
-        tabId = await openBrowserTab(key, CLAUDE_HOME_URL);
-        await waitForViewLoad(key, tabId, 30000);
+        tabId = await openChatTab(key, MUSE_LOGIN_URL);
       } catch (error) {
         for (const task of list) { setTaskDelivery(task, '投递失败', error.message || '打开账号窗口失败'); fail += 1; }
         scheduleSave();
@@ -2873,8 +2893,13 @@ async function init() {
   selection = 'admin';
   selectedAccountId = state.accounts[0]?.id ?? null;
   ensureSelection();
+  const dedupedTasks = DispatchService.dedupeOpenTasks(state);
   bindEvents();
   renderAll();
+  if (dedupedTasks.length) {
+    scheduleSave();
+    toast(`已清理 ${dedupedTasks.length} 条重复子任务`);
+  }
   startAdminReplyWatch();
   const pendingIds = state.tasks.filter((t) => ['未投递', '投递失败'].includes(t.delivery?.status || '未投递')).map((t) => t.id);
   if (pendingIds.length && state.settings.autoDeliverTasks !== false) {

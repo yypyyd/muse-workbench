@@ -878,19 +878,25 @@ function createWindow() {
         };
         const smokeDispatch = DispatchService.createDispatch(smokeState, { plan: smokePlan, source: 'manual', allocId: allocSmokeId });
         const smokeTask = smokeDispatch.tasks[0];
+        const smokeDup = DispatchService.createDispatch(smokeState, { plan: { ...smokePlan, goal: '换个说法再注册' }, source: 'manual', allocId: allocSmokeId });
+        smokeState.tasks.push({ ...smokeTask, id: allocSmokeId(), batchId: 99, delivery: { status: '未投递', at: '', error: '' } });
+        const smokeDeduped = DispatchService.dedupeOpenTasks(smokeState);
         DispatchService.updateTask(smokeState, smokeTask.id, { delivery: { status: '已投递', at: new Date().toISOString(), error: '' } });
         const deliveryUi = await mainWindow.webContents.executeJavaScript(`(async () => {
           document.querySelector('[data-panel="queue"]')?.click();
           await new Promise((r) => setTimeout(r, 600));
-          return { deliverAll: !document.querySelector('[data-deliver-all]') && Boolean(document.querySelector('#drawerBody')) };
+          return { deliverAll: !document.querySelector('[data-deliver-all]') && typeof window.openChatTab === 'function' && typeof window.deliverTasks === 'function' };
         })()`);
         probe.delivery = {
           created: smokeDispatch.tasks.length,
           initial: '未投递',
           patched: smokeTask.delivery.status,
           ui: deliveryUi.deliverAll,
+          dupSkipped: smokeDup.skipped.length,
+          deduped: smokeDeduped.length,
         };
-        if (probe.delivery.created !== 1 || probe.delivery.patched !== '已投递' || !probe.delivery.ui) {
+        if (probe.delivery.created !== 1 || probe.delivery.patched !== '已投递' || !probe.delivery.ui
+          || probe.delivery.dupSkipped !== 1 || probe.delivery.deduped !== 1) {
           throw new Error(`delivery probe failed: ${JSON.stringify(probe.delivery)}`);
         }
         // Chat-JSON extraction probe: plan JSON is recovered from noisy text.

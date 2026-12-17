@@ -166,10 +166,38 @@
     if (!validated || !validated.rows.length) {
       throw new Error(warnings.join(' ') || '派单计划未通过校验，没有创建任务');
     }
+    state.tasks = Array.isArray(state.tasks) ? state.tasks : [];
+    const keptRows = [];
+    const skipped = [];
+    for (const row of validated.rows) {
+      const candidate = {
+        accountId: row.accountId,
+        platformId: row.platformId,
+        platformName: row.platformName,
+        goal: validated.goal,
+        status: rowStatus(row),
+      };
+      const duplicate = state.tasks.some((task) => isDuplicateTask(candidate, task))
+        || keptRows.some((kept) => isDuplicateTask(candidate, {
+          accountId: kept.accountId,
+          platformId: kept.platformId,
+          platformName: kept.platformName,
+          goal: validated.goal,
+          status: rowStatus(kept),
+        }));
+      if (duplicate) skipped.push(row);
+      else keptRows.push(row);
+    }
+    if (skipped.length) {
+      warnings.push(`跳过 ${skipped.length} 条重复子任务（同账号同平台已有未完成任务）`);
+    }
+    if (!keptRows.length) {
+      return { tasks: [], warnings, plan: validated, skipped };
+    }
     const batchId = state.nextBatchId || 1;
     state.nextBatchId = batchId + 1;
     const tasks = AdminAI.buildTasksFromPlan({
-      plan: validated,
+      plan: { ...validated, rows: keptRows },
       accounts: state.accounts,
       batchId,
       allocId,
@@ -177,9 +205,8 @@
       settings: state.settings,
       source,
     });
-    state.tasks = Array.isArray(state.tasks) ? state.tasks : [];
     state.tasks.unshift(...tasks);
-    return { tasks, warnings, plan: validated };
+    return { tasks, warnings, plan: validated, skipped };
   }
 
   /** Update one queue task with field validation. Returns the task. */
@@ -239,6 +266,7 @@
     getAdminContext,
     previewDispatch,
     createDispatch,
+    dedupeOpenTasks,
     updateTask,
   };
 
