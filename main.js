@@ -780,7 +780,7 @@ function createWindow() {
           return {
             apiReady,
             modalOpen,
-            hasAgents: text.includes('请完整阅读') && text.includes('AGENTS.md'),
+            hasAgents: text.includes('不要阅读') && text.includes('AGENTS.md'),
             hasMarker: text.startsWith('工作手册 ·'),
             statusBefore,
             chipSent: chipText.includes('手册已发送'),
@@ -1137,69 +1137,6 @@ ipcMain.handle('browser:send-chat', async (_event, { key, tabId, text, marker } 
     return { ok: true, verified };
   } catch {
     return { ok: false, reason: 'send-failed' };
-  }
-});
-
-// Stage the merged handbook as a local markdown file and attach it to
-// Muse's composer file input. The handbook body never goes into the chat
-// text; the follow-up message only tells Muse to copy the uploaded file over
-// its AGENTS.md with shell commands.
-ipcMain.handle('browser:attach-file', async (_event, { key, tabId, text, fileName } = {}) => {
-  const viewKey = tabViewKey(key, tabId);
-  const entry = views.get(viewKey);
-  const wc = liveWebContents(entry);
-  if (!wc || typeof text !== 'string' || !text) return { ok: false, reason: 'view-not-open' };
-  const safeName = String(fileName || '');
-  if (!/^[A-Za-z0-9._-]+\.md$/.test(safeName)) return { ok: false, reason: 'bad-file-name' };
-  const dir = path.join(app.getPath('userData'), 'handbook-uploads');
-  const filePath = path.join(dir, safeName);
-  try {
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(filePath, text, 'utf8');
-  } catch {
-    return { ok: false, reason: 'stage-failed' };
-  }
-  let attachedHere = false;
-  try {
-    const dbg = wc.debugger;
-    if (!dbg.isAttached()) {
-      dbg.attach('1.3');
-      attachedHere = true;
-    }
-    await dbg.sendCommand('DOM.enable').catch(() => {});
-    const found = await dbg.sendCommand('Runtime.evaluate', {
-      expression: `(() => {
-        const root = document.querySelector('[data-hatch-composer-root]') || document;
-        const inComposer = [...root.querySelectorAll('input[type="file"]')].filter((el) => !el.disabled);
-        const all = inComposer.length
-          ? inComposer
-          : [...document.querySelectorAll('input[type="file"]')].filter((el) => !el.disabled);
-        return all.length ? all[all.length - 1] : null;
-      })()`,
-      returnByValue: false,
-    });
-    const objectId = found?.result?.objectId;
-    if (!objectId) return { ok: false, reason: 'file-input-not-found', filePath };
-    await dbg.sendCommand('DOM.setFileInputFiles', { files: [filePath], objectId });
-    let appeared = false;
-    for (let i = 0; i < 20; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const seen = await wc.executeJavaScript(
-        `Boolean(document.body && document.body.innerText.includes(${JSON.stringify(safeName)}))`,
-      ).catch(() => false);
-      if (seen) {
-        appeared = true;
-        break;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, appeared ? 500 : 800));
-    return { ok: true, filePath, fileName: safeName, appeared };
-  } catch {
-    return { ok: false, reason: 'attach-failed', filePath };
-  } finally {
-    if (attachedHere) {
-      try { wc.debugger.detach(); } catch { /* already detached */ }
-    }
   }
 });
 
