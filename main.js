@@ -704,6 +704,20 @@ function createWindow() {
         if (!probe.devWindow.devHead.includes('工匠') || !probe.devWindow.devImport || !probe.devWindow.adminHead.includes('Admin')) {
           throw new Error(`dev window probe failed: ${JSON.stringify(probe.devWindow)}`);
         }
+        // Header layout: title + controls share one row; no login-status
+        // dropdown; Admin row has no duplicate 总览 button.
+        probe.headerLayout = await mainWindow.webContents.executeJavaScript(`(() => {
+          const head = document.querySelector('.workspace-head');
+          const row = document.querySelector('#platformRow');
+          return {
+            rowInsideHead: Boolean(head && row && head.contains(row)),
+            hasStatusSelect: Boolean(document.querySelector('#loginStatusSelect')),
+            adminOverviewBtn: Boolean(document.querySelector('[data-admin-panel="overview"]')),
+          };
+        })()`);
+        if (!probe.headerLayout.rowInsideHead || probe.headerLayout.hasStatusSelect || probe.headerLayout.adminOverviewBtn) {
+          throw new Error(`header layout probe failed: ${JSON.stringify(probe.headerLayout)}`);
+        }
         // Multi-tab: add a tab, then close it, counts must round-trip.
         probe.tabs = await mainWindow.webContents.executeJavaScript(`(async () => {
           const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
