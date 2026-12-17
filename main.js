@@ -564,7 +564,7 @@ function createWindow() {
     mainWindow.webContents.once('did-finish-load', async () => {
       try {
         const probe = await mainWindow.webContents.executeJavaScript(`(async () => {
-          const base = { title: document.title, hasApi: Boolean(window.workbench), heading: document.querySelector('h1')?.textContent || '', adminEntry: Boolean(document.querySelector('#adminCardBtn')), accountCards: document.querySelectorAll('[data-account]').length, legacySubCards: document.querySelectorAll('.sub-card').length, platformButtons: document.querySelectorAll('[data-platform]').length, importCookieButton: Boolean(document.querySelector('#importCookieBtn')), bodyHasLegacyMode: document.body.textContent.includes('A/B/C') };
+          const base = { title: document.title, hasApi: Boolean(window.workbench), heading: document.querySelector('h1')?.textContent || '', adminEntry: Boolean(document.querySelector('#adminCardBtn')), devEntry: Boolean(document.querySelector('#devCardBtn')), accountCards: document.querySelectorAll('[data-account]').length, legacySubCards: document.querySelectorAll('.sub-card').length, platformButtons: document.querySelectorAll('[data-platform]').length, importCookieButton: Boolean(document.querySelector('#importCookieBtn')), bodyHasLegacyMode: document.body.textContent.includes('A/B/C') };
           document.querySelector('[data-panel="adminAi"]')?.click();
           await new Promise((resolve) => setTimeout(resolve, 350));
           return { ...base,
@@ -689,6 +689,21 @@ function createWindow() {
           `Boolean(window.workbench?.updateStatus && window.workbench?.updateApply && window.workbench?.heartbeatSetToken && document.querySelector('#updatePill'))`,
         );
         if (!probe.updateApi) throw new Error('update API not exposed');
+        // 工匠 (dev) is a separate top-level window from Admin.
+        probe.devWindow = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          document.querySelector('#devCardBtn')?.click();
+          await wait(400);
+          const devHead = document.querySelector('#currentInfo h2')?.textContent || '';
+          const devImport = Boolean(document.querySelector('#importCookieBtn'));
+          document.querySelector('#adminCardBtn')?.click();
+          await wait(400);
+          const adminHead = document.querySelector('#currentInfo h2')?.textContent || '';
+          return { devHead, devImport, adminHead };
+        })()`);
+        if (!probe.devWindow.devHead.includes('工匠') || !probe.devWindow.devImport || !probe.devWindow.adminHead.includes('Admin')) {
+          throw new Error(`dev window probe failed: ${JSON.stringify(probe.devWindow)}`);
+        }
         // Multi-tab: add a tab, then close it, counts must round-trip.
         probe.tabs = await mainWindow.webContents.executeJavaScript(`(async () => {
           const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
