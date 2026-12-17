@@ -40,9 +40,9 @@ async function main() {
     if (url.endsWith('/contents/status/heartbeat.json')) return { ok: true, status: 201, json: async () => ({}) };
     return { ok: false, status: 500, json: async () => ({}) };
   };
-  assert.equal(await sendHeartbeat({ fetchFn: fakeFetch, token: 'test-token', heartbeat, mainSha: 'abc1234' }), true);
+  assert.deepEqual(await sendHeartbeat({ fetchFn: fakeFetch, token: 'test-token', heartbeat, mainSha: 'abc1234' }), { ok: true, reason: '' });
   assert.deepEqual(calls.map((c) => c.method), ['GET', 'POST', 'GET', 'PUT']);
-  assert.equal(await sendHeartbeat({ fetchFn: fakeFetch, token: '', heartbeat, mainSha: 'abc1234' }), false);
+  assert.deepEqual(await sendHeartbeat({ fetchFn: fakeFetch, token: '', heartbeat, mainSha: 'abc1234' }), { ok: false, reason: 'no-token' });
 
   // Checker: clean tree + newer remote -> apply pulls and installs on deps change.
   const gitCalls = [];

@@ -101,11 +101,25 @@ function sendUpdateStatus() {
   }
 }
 
+let lastHeartbeatKey = '';
+
 async function sendHeartbeatNow() {
   if (!updateChecker || !heartbeatTokenStore) return false;
   const token = await heartbeatTokenStore.getToken().catch(() => '');
-  if (!token) return false;
-  return updateChecker.heartbeat(token).catch(() => false);
+  if (!token) {
+    updateStatus = { ...updateStatus, heartbeat: 'no-token' };
+    sendUpdateStatus();
+    return false;
+  }
+  const sha = await updateChecker.getLocalHead().catch(() => '');
+  const key = `${sha}|${app.getVersion()}`;
+  if (key && key === lastHeartbeatKey) return true;
+  const result = await updateChecker.heartbeat(token).catch(() => ({ ok: false, reason: 'error' }));
+  const ok = Boolean(result && result.ok);
+  if (ok) lastHeartbeatKey = key;
+  updateStatus = { ...updateStatus, heartbeat: ok ? 'ok' : `failed:${(result && result.reason) || 'error'}` };
+  sendUpdateStatus();
+  return ok;
 }
 
 async function runUpdateCycle({ manual = false } = {}) {
@@ -144,6 +158,7 @@ async function runUpdateCycle({ manual = false } = {}) {
         sendUpdateStatus();
       }
     }
+    await sendHeartbeatNow();
     return withVersion(updateStatus);
   } catch {
     updateStatus = { ...updateStatus, state: updateStatus.state === 'updating' ? 'update-failed' : 'check-failed' };

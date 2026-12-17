@@ -2504,6 +2504,14 @@ function bindEvents() {
       updatePill.hidden = false;
       updatePill.disabled = true;
       updatePill.textContent = `已更新到 ${short(status.localSha)}，正在重启…`;
+    } else if (status.heartbeat === 'no-token') {
+      updatePill.hidden = false;
+      updatePill.disabled = false;
+      updatePill.textContent = '心跳令牌未配置，点击重试';
+    } else if (String(status.heartbeat || '').startsWith('failed')) {
+      updatePill.hidden = false;
+      updatePill.disabled = false;
+      updatePill.textContent = '心跳发送失败，点击重试';
     } else {
       updatePill.hidden = true;
     }

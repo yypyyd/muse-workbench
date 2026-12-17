@@ -121,7 +121,7 @@ async function githubApi(fetchFn, token, method, urlPath, body) {
  * use). Returns true on success; failures are reported as false, never
  * thrown with token material attached. */
 async function sendHeartbeat({ fetchFn, token, heartbeat, mainSha }) {
-  if (!token) return false;
+  if (!token) return { ok: false, reason: 'no-token' };
   try {
     let ref = await githubApi(fetchFn, token, 'GET', `/git/ref/heads/${HEARTBEAT_BRANCH}`);
     if (ref.status === 404) {
@@ -130,9 +130,9 @@ async function sendHeartbeat({ fetchFn, token, heartbeat, mainSha }) {
         ref: `refs/heads/${HEARTBEAT_BRANCH}`,
         sha: mainSha,
       });
-      if (!ref.ok) return false;
+      if (!ref.ok) return { ok: false, reason: `ref-create-${ref.status}` };
     } else if (!ref.ok) {
-      return false;
+      return { ok: false, reason: `ref-${ref.status}` };
     }
     let existingSha = '';
     const existing = await githubApi(fetchFn, token, 'GET', `/contents/${HEARTBEAT_PATH}?ref=${HEARTBEAT_BRANCH}`);
@@ -147,9 +147,9 @@ async function sendHeartbeat({ fetchFn, token, heartbeat, mainSha }) {
       branch: HEARTBEAT_BRANCH,
       ...(existingSha ? { sha: existingSha } : {}),
     });
-    return Boolean(put.ok);
+    return put.ok ? { ok: true, reason: '' } : { ok: false, reason: `put-${put.status}` };
   } catch {
-    return false;
+    return { ok: false, reason: 'network' };
   }
 }
 
