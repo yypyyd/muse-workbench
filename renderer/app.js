@@ -1349,9 +1349,16 @@ function renderSettingsPanel() {
       <div class="form-grid" style="margin-top:12px">
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoStartInput" ${state.settings.autoStart !== false ? 'checked' : ''}> 开机自动启动工作台</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoPullInput" ${state.settings.autoPull !== false ? 'checked' : ''}> 源码运行自动拉取 GitHub 更新</label></div>
+      </div>
+      <p class="muted small-text" style="margin-top:10px">源码运行时每 5 分钟检查 GitHub，有新版本且本地无未提交改动时自动拉取、装依赖并重启。更新心跳：配置一个仅限本仓库 Contents 写权限的细粒度令牌后，每次更新成功会写入心跳文件，维护者据此确认本地已更新。令牌加密保存在本机，不进状态文件。</p>
+      <div class="form-grid" style="margin-top:8px">
+        <div class="field"><label>更新心跳令牌（GitHub 细粒度令牌）</label><input id="heartbeatTokenInput" type="password" autocomplete="off" placeholder="粘贴令牌后点保存；留空保存则清除"></div>
       </div>
       <div class="actions">
         <button class="btn primary" id="saveDirectRunBtn">保存直接运行设置</button>
+        <button class="btn" id="saveHeartbeatBtn">保存心跳令牌</button>
+        <span class="muted small-text" id="heartbeatStatusText"></span>
       </div>
     </div>
     ${account ? `
@@ -1417,8 +1424,27 @@ function renderSettingsPanel() {
   $('#saveDirectRunBtn').addEventListener('click', () => {
     state.settings.autoStart = $('#autoStartInput').checked;
     state.settings.autoUpdate = $('#autoUpdateInput').checked;
+    state.settings.autoPull = $('#autoPullInput').checked;
     scheduleSave();
-    toast('直接运行设置已保存，下次启动时生效');
+    toast('直接运行设置已保存');
+  });
+  const refreshHeartbeatStatus = async () => {
+    const el = $('#heartbeatStatusText');
+    if (!el || !window.workbench?.heartbeatStatus) return;
+    const status = await window.workbench.heartbeatStatus().catch(() => ({ hasToken: false }));
+    el.textContent = status.hasToken ? '心跳令牌：已配置' : '心跳令牌：未配置';
+  };
+  refreshHeartbeatStatus();
+  $('#saveHeartbeatBtn').addEventListener('click', async () => {
+    const value = $('#heartbeatTokenInput').value;
+    const result = await window.workbench.heartbeatSetToken(value).catch(() => null);
+    $('#heartbeatTokenInput').value = '';
+    if (result) {
+      toast(result.hasToken ? '心跳令牌已保存，已发送一次心跳' : '心跳令牌已清除');
+      refreshHeartbeatStatus();
+    } else {
+      toast('心跳令牌保存失败');
+    }
   });
   $('#adminOpenLoginBtn').addEventListener('click', () => {
     selection = 'admin';
@@ -2242,6 +2268,39 @@ function bindEvents() {
 
   new ResizeObserver(() => syncBrowserLayout()).observe(els.browserStage);
   window.addEventListener('resize', syncBrowserLayout);
+
+  const updatePill = $('#updatePill');
+  const renderUpdateStatus = (status) => {
+    if (!updatePill || !status) return;
+    const short = (sha) => String(sha || '').slice(0, 7);
+    if (status.state === 'update-available') {
+      updatePill.hidden = false;
+      updatePill.disabled = false;
+      updatePill.textContent = `有新版本 ${short(status.remoteSha)}，点击更新`;
+    } else if (status.state === 'updating') {
+      updatePill.hidden = false;
+      updatePill.disabled = true;
+      updatePill.textContent = '正在更新…';
+    } else if (status.state === 'blocked-dirty') {
+      updatePill.hidden = false;
+      updatePill.disabled = true;
+      updatePill.textContent = '本地有未提交改动，自动更新已暂停';
+    } else if (status.state === 'updated') {
+      updatePill.hidden = false;
+      updatePill.disabled = true;
+      updatePill.textContent = `已更新到 ${short(status.localSha)}，正在重启…`;
+    } else {
+      updatePill.hidden = true;
+    }
+  };
+  updatePill?.addEventListener('click', async () => {
+    updatePill.disabled = true;
+    updatePill.textContent = '正在更新…';
+    const status = await api.updateApply().catch(() => null);
+    if (status) renderUpdateStatus(status);
+  });
+  api.onUpdateStatus?.((status) => renderUpdateStatus(status));
+  api.updateStatus?.().then(renderUpdateStatus).catch(() => {});
 
   api.onBrowserState((payload) => {
     const viewKey = payload.viewKey || payload.key;
