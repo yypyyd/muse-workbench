@@ -21,6 +21,64 @@
     : window.AdminAI;
 
   const TASK_STATUSES = ['待派发', '待注册', '待确认', '待发布', '已发布', '失败/暂停'];
+  const OPEN_TASK_STATUSES = ['待派发', '待注册', '待确认', '待发布'];
+
+  function normalizeGoal(text) {
+    return String(text || '').replace(/\s+/g, '').toLowerCase();
+  }
+
+  function sameAccountPlatform(a, b) {
+    if (Number(a?.accountId) !== Number(b?.accountId)) return false;
+    if (a?.platformId && b?.platformId) return a.platformId === b.platformId;
+    return Boolean(a?.platformName) && a.platformName === b?.platformName;
+  }
+
+  /**
+   * Two open subtasks for the same account+platform are duplicates when
+   * they carry the same goal, or when both are platform-registration
+   * tasks (a platform only needs registering once, whatever the goal
+   * wording). Published or failed/paused tasks never block a new one.
+   */
+  function isDuplicateTask(candidate, existing) {
+    if (!sameAccountPlatform(candidate, existing)) return false;
+    if (!OPEN_TASK_STATUSES.includes(existing?.status)) return false;
+    if (!OPEN_TASK_STATUSES.includes(candidate?.status)) return false;
+    if (candidate.status === '待注册' && existing.status === '待注册') return true;
+    const goal = normalizeGoal(candidate.goal);
+    return Boolean(goal) && goal === normalizeGoal(existing.goal);
+  }
+
+  function rowStatus(row) {
+    return ['已注册', '可发布'].includes(row?.regStatus) ? '待确认' : '待注册';
+  }
+
+  /**
+   * Remove duplicate open subtasks already in the queue (e.g. a manual
+   * batch plus an Admin plan for the same registration). Keeps the
+   * already-issued one, then the earliest. Returns the removed tasks.
+   */
+  function dedupeOpenTasks(state) {
+    const tasks = Array.isArray(state?.tasks) ? state.tasks : [];
+    const deliveryRank = { '已投递': 0, '投递中': 1, '投递失败': 2, '未投递': 3 };
+    const sorted = [...tasks].sort((a, b) => {
+      const rank = (deliveryRank[a.delivery?.status] ?? 3) - (deliveryRank[b.delivery?.status] ?? 3);
+      if (rank) return rank;
+      const at = String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+      if (at) return at;
+      return Number(a.id) - Number(b.id);
+    });
+    const kept = [];
+    const removed = [];
+    for (const task of sorted) {
+      if (kept.some((other) => isDuplicateTask(task, other))) removed.push(task);
+      else kept.push(task);
+    }
+    if (removed.length) {
+      const removedIds = new Set(removed.map((task) => task.id));
+      state.tasks = tasks.filter((task) => !removedIds.has(task.id));
+    }
+    return removed;
+  }
 
   function listAccounts(state) {
     return (Array.isArray(state?.accounts) ? state.accounts : []).map((account) => ({

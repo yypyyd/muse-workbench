@@ -2273,12 +2273,20 @@ async function deliverTasks(taskIds) {
         for (const task of list) { setTaskDelivery(task, '投递失败', '账号不存在'); fail += 1; }
         continue;
       }
-      selection = { kind: 'account', id: account.id };
+      selection = account.id;
+      selectedAccountId = account.id;
       renderAll();
       syncBrowserLayout();
-      const key = viewKeyForAccount(account);
-      const tabId = await openBrowserTab(key, CLAUDE_HOME_URL);
-      await waitForViewLoad(key, tabId, 30000);
+      const key = viewKeyFor(account);
+      let tabId;
+      try {
+        tabId = await openBrowserTab(key, CLAUDE_HOME_URL);
+        await waitForViewLoad(key, tabId, 30000);
+      } catch (error) {
+        for (const task of list) { setTaskDelivery(task, '投递失败', error.message || '打开账号窗口失败'); fail += 1; }
+        scheduleSave();
+        continue;
+      }
       for (const task of list) {
         setTaskDelivery(task, '投递中');
         scheduleSave();
@@ -2868,7 +2876,7 @@ async function init() {
   bindEvents();
   renderAll();
   startAdminReplyWatch();
-  const pendingIds = state.tasks.filter((t) => (t.delivery?.status || '未投递') === '未投递').map((t) => t.id);
+  const pendingIds = state.tasks.filter((t) => ['未投递', '投递失败'].includes(t.delivery?.status || '未投递')).map((t) => t.id);
   if (pendingIds.length && state.settings.autoDeliverTasks !== false) {
     setTimeout(() => deliverTasks(pendingIds), 1500);
   }
