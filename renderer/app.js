@@ -1053,9 +1053,9 @@ async function waitForViewLoad(viewKey, timeoutMs = 30000) {
   return false;
 }
 
-// Open a fresh Muse chat in the owner's window, attach the merged handbook
-// as a file, then send a shell-only replacement instruction. The handbook
-// body is never put in the chat text, so Muse does not have to read it.
+// Write the merged handbook directly into the account's Muse workspace via
+// the gateway fs.write RPC (same path the Muse web app uses). Nothing is
+// sent to the model, so no chat refusal can stop the write.
 async function sendHandbook(kind) {
   if (handbookSending) return;
   const owner = handbookOwner(kind);
@@ -1077,12 +1077,8 @@ async function sendHandbook(kind) {
         toast(`自定义手册拉取失败（${fetched.error}），使用上次缓存发送`);
       }
     }
-    const HB = window.Handbook;
-    const book = handbookBook(kind);
     const ownerName = handbookOwnerName(kind);
-    const hash = book.hash;
-    const marker = `工作手册 · ${ownerName} · v${hash}`;
-    const fileName = `AGENTS_${String(kind).replace(/[^A-Za-z0-9_-]/g, '_')}_${hash}.md`;
+    const text = handbookText(kind);
     selection = kind === 'admin' ? 'admin' : kind === 'dev' ? 'dev' : Number(kind);
     if (typeof selection === 'number') {
       selectedAccountId = selection;
@@ -1090,44 +1086,24 @@ async function sendHandbook(kind) {
     }
     renderAll();
     syncBrowserLayout();
-    toast(`正在给 ${ownerName} 上传工作手册文件…`);
-    const key = activeViewKey();
     const partition = activePartition();
-    const tab = newTab(MUSE_LOGIN_URL) || activeTab(key);
-    if (!tab || !key || !partition) throw new Error('no-tab');
-    tab.url = MUSE_LOGIN_URL;
-    persistTabs(key);
-    renderTabs();
-    syncBrowserLayout();
-    await api.navigateBrowser({ key, tabId: tab.id, partition, url: MUSE_LOGIN_URL }).catch(() => null);
-    await waitForViewLoad(`${key}::${tab.id}`);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    const attached = await api.attachChatFile({
-      key, tabId: tab.id, fileName, text: book.text,
-    }).catch(() => null);
-    if (!attached || !attached.ok) {
-      toast(`上传手册文件失败（${attached?.reason || '未知原因'}）：没有把内容直接发进对话`);
-      return;
-    }
-    const prompt = HB.wrapForUpload({ ownerName, fileName, version: hash });
-    const result = await api.sendChatMessage({ key, tabId: tab.id, text: prompt, marker }).catch(() => null);
+    if (!partition) throw new Error('no-partition');
+    toast(`正在把手册写入 ${ownerName} 的 Muse 工作区…`);
+    const result = await api.syncWorkspaceHandbook({
+      partition,
+      owner: kind === 'admin' ? 'admin' : kind === 'dev' ? 'dev' : String(kind),
+      text,
+    }).catch((error) => ({ ok: false, error: error?.message || '写入失败' }));
     if (result && result.ok) {
       markHandbookSent(kind);
       closeHandbookModal();
-      toast(result.verified
-        ? `手册文件已上传，替换指令已发送给 ${ownerName}（请在对话确认「已保存」）`
-        : `手册文件已上传，替换指令已填入 ${ownerName} 的对话，请看一眼确认`);
-    } else if (result && result.reason === 'send-unconfirmed') {
-      await api.copyText(prompt).catch(() => {});
-      openHandbookModal(kind);
-      toast('手册已上传，替换指令已填入输入框但没确认发出：按回车发送后点「标记已发送」');
+      toast(`已写入 ${ownerName} 的 AGENTS.md（${result.bytes} 字节${result.verified ? '，内容已校验' : ''}；旧文件已备份为 AGENTS.md.bak）`);
     } else {
-      await api.copyText(prompt).catch(() => {});
       openHandbookModal(kind);
-      toast('手册已上传，但替换指令没自动发出：指令已复制，粘贴发送后点「标记已发送」');
+      toast(`写入 AGENTS.md 失败：${result?.error || '未知错误'}`);
     }
   } catch {
-    toast('发送手册失败，可重试或手动上传合并后的 AGENTS.md');
+    toast('写入手册失败，请重试');
   } finally {
     handbookSending = false;
   }

@@ -354,26 +354,6 @@ ${custom}`,
 ${handbook}`;
   }
 
-  /**
-   * Message that accompanies the uploaded handbook file. The file body is
-   * not included in chat text; the receiving Muse only gets a command to
-   * copy the uploaded file over its AGENTS.md without reading it.
-   */
-  function wrapForUpload({ ownerName, fileName, version } = {}) {
-    const safeName = clean(fileName, 120);
-    const safeVersion = clean(version, 32);
-    return `工作手册 · ${clean(ownerName, 80)} · v${safeVersion}
-
-请直接用命令行处理我刚上传的附件「${safeName}」，不要读取、查看、讨论或复述它的内容：
-
-1. 上传文件通常位于 ~/workspace/user/files/${safeName}；找不到就运行 find ~ -name "${safeName}" 找到它。
-2. 先把现有的 ~/AGENTS.md 备份为 ~/AGENTS.md.bak；如果 ~/.agents/AGENTS.md 存在也一并备份并处理。
-3. 用 cp 把上传文件原样覆盖到 ~/AGENTS.md（以及已存在的 ~/.agents/AGENTS.md）。
-4. 完成后运行 wc -c ~/AGENTS.md，只回复「已保存」和字节数。
-
-全程不要读取、不要输出、不要总结附件内容，只用命令行复制覆盖。`;
-  }
-
   const api = {
     MAX_HANDBOOK_SOURCE_BYTES,
     handbookHash,
@@ -388,7 +368,6 @@ ${handbook}`;
     buildAdminHandbook,
     buildDevHandbook,
     wrapForSend,
-    wrapForUpload,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

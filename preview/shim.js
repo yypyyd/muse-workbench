@@ -317,11 +317,11 @@ confirmCookieImport: async () => ({ written: 3, failed: 0, preview: true}),
 cancelCookieImport: async () => ({ ok: true}),
 
 sendChatMessage: async () => ({ ok: true, verified: true }),
-  attachChatFile: async ({ fileName } = {}) => ({
+  syncWorkspaceHandbook: async ({ text } = {}) => ({
     ok: true,
-    filePath: `（预览模拟）${String(fileName || 'AGENTS.md')}`,
-    fileName: String(fileName || 'AGENTS.md'),
-    appeared: true,
+    bytes: String(text || '').length,
+    verified: true,
+    preview: true,
   }),
   fetchHandbookSource: async ({ url } = {}) => ({
     ok: true,
