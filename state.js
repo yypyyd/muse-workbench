@@ -43,6 +43,11 @@ function emptySettings() {
     priceAdvantage: '',
     campaign: '',
     notes: '',
+    // Direct-run defaults: the packaged app starts with Windows and
+    // checks GitHub Releases for updates, so a new version arrives
+    // without a manual download. Both can be turned off in 账号设置.
+    autoStart: true,
+    autoUpdate: true,
   };
 }
 
@@ -80,6 +85,8 @@ function createAccount(seq, domain, allocId) {
     dailyLimit: 3,
     loginStatus: '未登录',
     lastUrl: '',
+    tabs: [],
+    activeTabIndex: 0,
     gateway: createGatewayConfig(18081 + seq),
     platforms: defaultPlatforms(allocId),
   };
@@ -103,6 +110,38 @@ function commitPendingAccount(state, pending) {
   pending.createdVia = 'cookie-import';
   state.accounts.push(pending);
   return pending;
+}
+
+// Embedded-browser tabs per owner (Admin or one Muse account). Only
+// http/https URLs persist; titles are display text, capped and trimmed.
+const MAX_TABS_PER_OWNER = 12;
+
+function normalizeTabs(rawTabs, fallbackUrl, rawActiveIndex) {
+  const tabs = [];
+  if (Array.isArray(rawTabs)) {
+    for (const raw of rawTabs) {
+      if (tabs.length >= MAX_TABS_PER_OWNER) break;
+      let url = '';
+      try {
+        const parsed = new URL(String(raw?.url || ''));
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') url = parsed.href;
+      } catch { /* skip invalid tab */ }
+      if (!url) continue;
+      tabs.push({ url, title: String(raw?.title || '').slice(0, 120) });
+    }
+  }
+  if (!tabs.length && fallbackUrl) {
+    try {
+      const parsed = new URL(String(fallbackUrl));
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        tabs.push({ url: parsed.href, title: '' });
+      }
+    } catch { /* no fallback tab */ }
+  }
+  const activeTabIndex = tabs.length
+    ? Math.min(tabs.length - 1, Math.max(0, Math.trunc(Number(rawActiveIndex) || 0)))
+    : 0;
+  return { tabs, activeTabIndex };
 }
 
 function createGatewayConfig(defaultPort) {
@@ -136,6 +175,8 @@ function createAdmin() {
     note: '管理工作台：总览、广播派单、资料库、发布队列、转化记录与账号管理。Admin 不参与推广广播。',
     loginStatus: '未登录',
     lastUrl: '',
+    tabs: [],
+    activeTabIndex: 0,
     gateway: createGatewayConfig(18081),
   };
 }
@@ -300,6 +341,7 @@ function migrateState(loaded, allocId, regenerateInstruction) {
         loginStatus: String(raw.museLoginStatus || raw.loginStatus || '未登录'),
         createdVia: String(raw.createdVia || ''),
         lastUrl: String(raw.museLastUrl || raw.lastUrl || ''),
+        ...normalizeTabs(raw.tabs, raw.museLastUrl || raw.lastUrl || '', raw.activeTabIndex),
         gateway: normalizeGatewayConfig(raw.gateway, 18081 + seq),
         platforms: mergedPlatforms.length ? mergedPlatforms : defaultPlatforms(allocId),
       };
@@ -318,6 +360,7 @@ function migrateState(loaded, allocId, regenerateInstruction) {
       loginStatus: String(raw?.loginStatus || raw?.museLoginStatus || '未登录'),
       createdVia: String(raw?.createdVia || ''),
       lastUrl: String(raw?.lastUrl || raw?.museLastUrl || ''),
+      ...normalizeTabs(raw?.tabs, raw?.lastUrl || raw?.museLastUrl || '', raw?.activeTabIndex),
       gateway: normalizeGatewayConfig(raw?.gateway, 18081 + seq),
       platforms: dedupePlatforms(
         (Array.isArray(raw?.platforms) ? raw.platforms : []).map((platform) => normalizePlatform(platform, allocId)),
@@ -332,6 +375,7 @@ function migrateState(loaded, allocId, regenerateInstruction) {
   admin.name = String(admin.name || 'Admin');
   admin.loginStatus = String(admin.loginStatus || '未登录');
   admin.lastUrl = String(admin.lastUrl || '');
+  Object.assign(admin, normalizeTabs(admin.tabs, admin.lastUrl, admin.activeTabIndex));
   admin.gateway = normalizeGatewayConfig(admin.gateway, 18081);
 
   const rawTasks = Array.isArray(loaded.tasks) ? loaded.tasks : [];
@@ -443,6 +487,8 @@ const stateApi = {
   LOGGED_IN_STATUSES,
   migrateState,
   normalizeAdminChat,
+  normalizeTabs,
+  MAX_TABS_PER_OWNER,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

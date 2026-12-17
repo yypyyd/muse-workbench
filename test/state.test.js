@@ -16,6 +16,8 @@ const allocId = () => { counter += 1; return counter; };
   assert.equal(state.accounts.length, 0, 'fresh state must not pre-create Muse accounts');
   assert.equal(state.admin.gateway.enabled, false, 'gateway default off');
   assert.equal(state.settings.stationName, '');
+  assert.equal(state.settings.autoStart, true, 'direct-run: auto-start defaults on');
+  assert.equal(state.settings.autoUpdate, true, 'direct-run: auto-update defaults on');
   // Cookie-first add flow: a pending account is not in state (no card /
   // window) until its Cookie import succeeds and it is committed.
   const cancelled = WS.createPendingAccount(state, '', allocId);
@@ -211,6 +213,8 @@ const allocId = () => { counter += 1; return counter; };
     createdAt: '2026-12-17T00:00:00.000Z',
   });
   old.tasks.push(mkTask(p1, '待确认'), mkTask(p2, '待派发'), mkTask(kept, '待确认'));
+  delete old.settings.autoStart; // pre-v0.4.3 data has no direct-run settings
+  delete old.settings.autoUpdate;
   const first = WS.migrateState(old, allocId);
   assert.equal(first.cleanup.removedAccounts, 3, '3 unlogged placeholders removed');
   assert.equal(first.cleanup.removedTasks, 2, 'their unfinished tasks removed');
@@ -219,6 +223,8 @@ const allocId = () => { counter += 1; return counter; };
   assert.equal(first.state.tasks[0].accountId, kept.id);
   assert.equal(first.state.admin.loginStatus, '已导入 Cookie');
   assert.equal(first.state.settings.stationName, '保留的资料库');
+  assert.equal(first.state.settings.autoStart, true, 'old data gains direct-run defaults');
+  assert.equal(first.state.settings.autoUpdate, true);
   assert.equal(first.state.migrations.placeholderCleanupV042, true);
   // Second launch: marker prevents re-cleanup even if a kept account is
   // later cleared / manually marked 未登录.
@@ -245,6 +251,28 @@ const allocId = () => { counter += 1; return counter; };
   const importResult = WS.migrateState(viaImport, allocId);
   assert.equal(importResult.cleanup.removedAccounts, 0);
   assert.equal(importResult.state.accounts.length, 1);
+}
+
+// Browser tabs: only http/https persist, capped, active index clamped,
+// legacy lastUrl becomes the first tab.
+{
+  const normalized = WS.normalizeTabs([
+    { url: 'https://example.com/a', title: 'A' },
+    { url: 'javascript:alert(1)', title: 'bad' },
+    { url: 'not a url', title: 'bad2' },
+    { url: 'http://example.org/b', title: 'B' },
+  ], '', 99);
+  assert.equal(normalized.tabs.length, 2, 'invalid tab urls dropped');
+  assert.equal(normalized.activeTabIndex, 1, 'active index clamped');
+  const fallback = WS.normalizeTabs([], 'https://muse.ai/', 0);
+  assert.equal(fallback.tabs.length, 1, 'lastUrl becomes first tab');
+  const many = WS.normalizeTabs(Array.from({ length: 20 }, (_, i) => ({ url: `https://example.com/${i}` })), '', 0);
+  assert.equal(many.tabs.length, WS.MAX_TABS_PER_OWNER, 'tabs capped');
+  const state = WS.defaultState(allocId);
+  state.admin.tabs = [{ url: 'https://example.com/x', title: 'X' }];
+  state.admin.activeTabIndex = 0;
+  const migrated = WS.migrateState(state, allocId);
+  assert.equal(migrated.state.admin.tabs.length, 1, 'admin tabs survive migration');
 }
 
 console.log('STATE_TEST_OK');

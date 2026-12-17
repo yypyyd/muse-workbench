@@ -149,6 +149,38 @@ h1, h2, h3, p { margin: 0; }
 .platform-btn small { color: var(--muted); margin-left: 6px; }
 .platform-btn.selected small { color: #bae6fd; }
 
+.tab-bar {
+  display: flex; gap: 4px; align-items: flex-end;
+  padding: 6px 12px 0; margin: 0 16px;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.browser-tab {
+  display: flex; align-items: center; gap: 6px;
+  max-width: 200px; min-width: 96px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border); border-bottom: none;
+  border-radius: 10px 10px 0 0;
+  background: var(--panel-2); color: var(--muted, var(--text));
+  cursor: pointer; font-size: 12px; white-space: nowrap;
+}
+.browser-tab:hover { color: var(--text); }
+.browser-tab.active { background: var(--panel); color: var(--text); border-color: var(--accent); }
+.browser-tab.loading .browser-tab-label { opacity: .6; }
+.browser-tab-label { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.browser-tab-close {
+  border: none; background: transparent; color: inherit;
+  cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px;
+  border-radius: 6px;
+}
+.browser-tab-close:hover { background: var(--border); }
+.browser-tab-add {
+  border: 1px solid var(--border); border-bottom: none;
+  border-radius: 10px 10px 0 0; background: var(--panel-2);
+  color: var(--text); cursor: pointer; font-size: 15px;
+  padding: 5px 12px;
+}
+.browser-tab-add:hover { border-color: var(--accent); }
 .browser-toolbar {
   display: flex; gap: 8px; align-items: center;
   padding: 9px 12px; margin: 0 16px;
