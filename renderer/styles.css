@@ -216,6 +216,7 @@ h1, h2, h3, p { margin: 0; }
   background: var(--panel); color: var(--muted); font-size: 12.5px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.app-version { font-size: 12px; font-weight: 600; color: var(--muted); vertical-align: middle; }
 .update-pill {
   position: fixed; right: 22px; bottom: 22px; z-index: 40;
   padding: 9px 16px; border: 0; border-radius: 999px; cursor: pointer;
