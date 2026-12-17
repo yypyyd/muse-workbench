@@ -819,7 +819,7 @@ function buildInstruction({ account, platform, goal, detail, angle, settings }) 
     : '- 资料库尚未填写：先向我确认中转站名称、网址、主推模型和价格，不要自行编造任何价格、模型或活动信息。';
   const registration = platform.regStatus === '可发布' || platform.regStatus === '已注册'
     ? `- 平台账号状态：${platform.regStatus}${platform.handle ? `，账号名：${platform.handle}` : ''}。`
-    : `- 平台账号当前状态为「${platform.regStatus}」。先用邮箱别名 ${account.emailAlias} 注册 ${platform.name} 账号（用我域名邮箱别名，不用临时邮箱、不绑手机号；如果平台强制要求手机号或人机验证，暂停并回报我，不要绕过验证）。注册完成后先回报账号名，再继续发布。`;
+    : `- 平台账号当前状态为「${platform.regStatus}」。先注册 ${platform.name} 账号：用你自己能用的邮箱和方式完成注册，不需要我提供邮箱、账号或密码；不要用临时邮箱批量注册；如果平台强制要求手机号或人机验证，暂停并回报我，不要绕过验证。注册完成后先回报账号名和注册邮箱，再继续发布。`;
   const handbook = window.Handbook.buildAccountHandbook({ account, settings });
   const handbookHash = window.Handbook.handbookHash(handbook);
   const handbookSynced = account.briefSentHash === handbookHash;
@@ -840,7 +840,7 @@ ${detail ? `补充要求：${detail}\n` : ''}
 - 同一批广播里，其他账号和其他平台会用不同的角度、人设、形式和语气。你不要套用通用推广模板，不要使用可能与其他子任务雷同的标题、开头和结构；先按你的专属角度列提纲，再动笔。
 
 账号与注册：
-- 邮箱别名：${account.emailAlias}
+- 注册邮箱：用你自己能用的邮箱注册并回报
 ${registration}
 - 每日发布上限：${account.dailyLimit} 条（所有平台合计），不要超量刷屏。
 ${platform.inviteLink ? `- 本平台邀请链接：${platform.inviteLink}\n` : ''}${platform.inviteCode ? `- 本平台邀请码：${platform.inviteCode}\n` : ''}
