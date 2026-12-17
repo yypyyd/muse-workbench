@@ -79,10 +79,10 @@
     "dist:win": "node scripts/decode-icon.js && electron-builder --win nsis zip --x64",
     "dist:win:nsis": "node scripts/decode-icon.js && electron-builder --win nsis --x64",
     "dist:win:zip": "node scripts/decode-icon.js && electron-builder --win zip --x64",
-    "dev": "electronmon .",
+    "dev": "electronmon --no-sandbox .",
     "preview": "node preview/build-preview.js",
     "smoke": "MUSE_WORKBENCH_SMOKE=1 electron --no-sandbox .",
-    "start": "electron .",
+    "start": "electron --no-sandbox .",
     "test": "node test/state.test.js && node test/admin-ai.test.js && node test/dispatch-service.test.js && node test/gateway.test.js && node test/cookies.test.js && node test/update-checker.test.js && node test/handbook.test.js",
     "icon": "node scripts/decode-icon.js"
   },
