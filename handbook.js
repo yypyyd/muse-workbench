@@ -54,7 +54,7 @@
     const platforms = (Array.isArray(a.platforms) ? a.platforms : [])
       .map((p) => `- ${clean(p.name, 80)}（状态：${clean(p.regStatus, 40) || '未注册'}${p.handle ? `，账号名：${clean(p.handle, 80)}` : ''}）`)
       .join('\n') || '- 暂无平台';
-    return `# AGENTS.md — ${clean(a.name, 80) || '推广账号'} 工作手册
+    return `# ${clean(a.name, 80) || '推广账号'} 工作手册
 
 ## 你是谁
 - 你是推广团队的顶层 Muse 账号「${clean(a.name, 80)}」，定位：${clean(a.role, 200)}
@@ -91,7 +91,7 @@ ${platforms}
     const roster = (Array.isArray(accounts) ? accounts : [])
       .map((a) => `- ${clean(a.name, 80)}：${clean(a.role, 200)}（${(a.platforms || []).length} 个平台）`)
       .join('\n') || '- 暂无推广账号';
-    return `# AGENTS.md — Admin 工作手册
+    return `# Admin 工作手册
 
 ## 你是谁
 - 你是推广工作台的 Admin，负责协调，不亲自下场发推广稿。你在 Admin 窗口里工作。
@@ -123,7 +123,7 @@ ${roster}
   }
 
   function buildDevHandbook() {
-    return `# AGENTS.md — 工匠 工作手册
+    return `# 工匠 工作手册
 
 ## 你是谁
 - 你是「工匠」，Muse 多账号推广工作台的开发者/维护者。你在工匠窗口里工作，与 Admin 和推广账号分开。
@@ -149,7 +149,7 @@ ${roster}
     const version = handbookHash(handbook);
     return `工作手册 · ${clean(ownerName, 80)} · v${version}
 
-请把下面这份工作手册保存为你自己的 AGENTS.md（覆盖同名旧文件），并从现在起按它工作。保存后简短回复「手册已保存」即可，不用复述内容。
+你好，这是你加入团队的工作手册。请仔细阅读，并把其中的约定作为你的长期工作守则保存下来、长期遵守。读完简短回复「手册已收到」即可，不用复述内容。
 
 ---
 

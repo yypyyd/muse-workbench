@@ -816,7 +816,7 @@ function buildInstruction({ account, platform, goal, detail, angle, settings }) 
   const handbookSynced = account.briefSentHash === handbookHash;
   const handbookPrefix = handbookSynced
     ? ''
-    : `【工作手册未同步】请先把下面这份工作手册保存到你的 AGENTS.md，再执行本条任务：\n\n${handbook}\n\n---\n\n`;
+    : `【工作手册】请先阅读下面这份工作手册并按其中约定工作，再执行本条任务：\n\n${handbook}\n\n---\n\n`;
   return `${handbookPrefix}${account.name} → ${platform.name}
 
 你是顶层 Muse 账号「${account.name}」，定位是${account.role}，负责多个推广平台。这次只处理 ${platform.name} 这一个平台，在你自己的嵌入浏览器窗口中完成。

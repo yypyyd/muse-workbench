@@ -779,7 +779,7 @@ function createWindow() {
           return {
             apiReady,
             modalOpen,
-            hasAgents: text.includes('AGENTS.md'),
+            hasAgents: text.includes('工作手册') && !text.includes('AGENTS.md'),
             hasMarker: text.startsWith('工作手册 ·'),
             statusBefore,
             chipSent: chipText.includes('手册已发送'),
