@@ -117,6 +117,175 @@ function activeInitialUrl() {
   return account.lastUrl || currentPlatform()?.url || MUSE_LOGIN_URL;
 }
 
+// ---- Embedded-browser tabs (one group per Admin / Muse account) ----
+const tabsByKey = new Map();
+let tabSeq = 0;
+const MAX_TABS = 12;
+
+function ownerRecordForKey(key) {
+  if (key === ADMIN_VIEW_KEY) return state.admin;
+  return state.accounts.find((a) => viewKeyFor(a) === key) || null;
+}
+
+function ensureTabGroup(key) {
+  if (!key) return null;
+  let group = tabsByKey.get(key);
+  if (group) return group;
+  const owner = ownerRecordForKey(key);
+  const persisted = Array.isArray(owner?.tabs) ? owner.tabs : [];
+  const tabs = persisted.slice(0, MAX_TABS).map((tab) => ({
+    id: `t${++tabSeq}`,
+    url: String(tab?.url || ''),
+    title: String(tab?.title || ''),
+    loading: false,
+  }));
+  if (!tabs.length) {
+    tabs.push({ id: `t${++tabSeq}`, url: owner?.lastUrl || '', title: '', loading: false });
+  }
+  const activeIndex = Math.min(tabs.length - 1, Math.max(0, Math.trunc(Number(owner?.activeTabIndex) || 0)));
+  group = { tabs, activeId: tabs[activeIndex].id };
+  tabsByKey.set(key, group);
+  return group;
+}
+
+function activeTab(key = activeViewKey()) {
+  const group = key ? ensureTabGroup(key) : null;
+  return group ? group.tabs.find((tab) => tab.id === group.activeId) || group.tabs[0] : null;
+}
+
+function activeTabViewKey(key = activeViewKey()) {
+  const tab = key ? activeTab(key) : null;
+  return key && tab ? `${key}::${tab.id}` : key;
+}
+
+function persistTabs(key) {
+  const owner = ownerRecordForKey(key);
+  const group = tabsByKey.get(key);
+  if (!owner || !group) return;
+  const persisted = group.tabs
+    .filter((tab) => /^https?:\/\//i.test(tab.url || ''))
+    .map((tab) => ({ url: tab.url, title: String(tab.title || '').slice(0, 120) }));
+  owner.tabs = persisted;
+  const active = group.tabs.find((tab) => tab.id === group.activeId);
+  const activePersistedIndex = active ? persisted.findIndex((tab) => tab.url === active.url) : 0;
+  owner.activeTabIndex = Math.max(0, activePersistedIndex);
+  scheduleSave();
+}
+
+function tabLabel(tab) {
+  if (tab.title) return tab.title;
+  if (tab.url) {
+    try { return new URL(tab.url).hostname; } catch { return tab.url; }
+  }
+  return '新标签页';
+}
+
+function renderTabs() {
+  if (!els.tabBar) return;
+  const key = activeViewKey();
+  const group = key ? ensureTabGroup(key) : null;
+  els.tabBar.innerHTML = '';
+  if (!group) return;
+  for (const tab of group.tabs) {
+    const chip = document.createElement('div');
+    chip.className = `browser-tab${tab.id === group.activeId ? ' active' : ''}${tab.loading ? ' loading' : ''}`;
+    chip.title = tab.url || '新标签页';
+    const label = document.createElement('span');
+    label.className = 'browser-tab-label';
+    label.textContent = tabLabel(tab);
+    chip.appendChild(label);
+    const close = document.createElement('button');
+    close.className = 'browser-tab-close';
+    close.type = 'button';
+    close.title = '关闭标签页';
+    close.textContent = '×';
+    close.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeTab(tab.id);
+    });
+    chip.appendChild(close);
+    chip.addEventListener('click', () => switchTab(tab.id));
+    els.tabBar.appendChild(chip);
+  }
+  const add = document.createElement('button');
+  add.className = 'browser-tab-add';
+  add.type = 'button';
+  add.title = '新建标签页（Ctrl+T）';
+  add.textContent = '+';
+  add.addEventListener('click', () => newTab());
+  els.tabBar.appendChild(add);
+}
+
+function switchTab(tabId) {
+  const key = activeViewKey();
+  const group = key ? ensureTabGroup(key) : null;
+  if (!group || !group.tabs.some((tab) => tab.id === tabId)) return;
+  group.activeId = tabId;
+  closedViewKeys.delete(key);
+  persistTabs(key);
+  renderTabs();
+  updateToolbarFromState();
+  syncBrowserLayout();
+}
+
+function newTab(url = '') {
+  const key = activeViewKey();
+  const group = key ? ensureTabGroup(key) : null;
+  if (!group) return null;
+  if (group.tabs.length >= MAX_TABS) {
+    toast(`每个窗口最多 ${MAX_TABS} 个标签页，先关掉不用的`);
+    return null;
+  }
+  const tab = { id: `t${++tabSeq}`, url: url || '', title: '', loading: false };
+  group.tabs.push(tab);
+  group.activeId = tab.id;
+  closedViewKeys.delete(key);
+  persistTabs(key);
+  renderTabs();
+  syncBrowserLayout();
+  if (!url) els.addressInput?.focus();
+  return tab;
+}
+
+async function closeTab(tabId) {
+  const key = activeViewKey();
+  const group = key ? ensureTabGroup(key) : null;
+  if (!group) return;
+  const index = group.tabs.findIndex((tab) => tab.id === tabId);
+  if (index < 0) return;
+  await api.closeBrowser(key, tabId).catch(() => {});
+  browserStates.delete(`${key}::${tabId}`);
+  group.tabs.splice(index, 1);
+  if (!group.tabs.length) {
+    group.tabs.push({ id: `t${++tabSeq}`, url: '', title: '', loading: false });
+  }
+  if (group.activeId === tabId) {
+    const neighbor = group.tabs[Math.min(index, group.tabs.length - 1)];
+    group.activeId = neighbor.id;
+  }
+  persistTabs(key);
+  renderTabs();
+  updateToolbarFromState();
+  syncBrowserLayout();
+}
+
+function nextTab() {
+  const key = activeViewKey();
+  const group = key ? ensureTabGroup(key) : null;
+  if (!group || group.tabs.length < 2) return;
+  const index = group.tabs.findIndex((tab) => tab.id === group.activeId);
+  switchTab(group.tabs[(index + 1) % group.tabs.length].id);
+}
+
+function clearTabGroup(key) {
+  const group = tabsByKey.get(key);
+  if (group) {
+    for (const tab of group.tabs) browserStates.delete(`${key}::${tab.id}`);
+  }
+  tabsByKey.delete(key);
+  browserStates.delete(key);
+}
+
 function ensureSelection() {
   if (!state.accounts.some((a) => a.id === selectedAccountId)) {
     selectedAccountId = state.accounts[0]?.id ?? null;
@@ -247,7 +416,7 @@ function renderTree() {
 async function deleteAccount(account) {
   if (!confirm(`删除「${account.name}」及其平台、任务和浏览器登录状态？此操作不可恢复。`)) return false;
   closedViewKeys.delete(viewKeyFor(account));
-  browserStates.delete(viewKeyFor(account));
+  clearTabGroup(viewKeyFor(account));
   await api.closeBrowser(viewKeyFor(account)).catch(() => {});
   await api.clearPartition(partitionFor(account)).catch(() => {});
   state.tasks = state.tasks.filter((t) => t.accountId !== account.id);
@@ -284,7 +453,7 @@ function bindLoginControls({ partition, key, label, owner, onStatusChanged }) {
       syncBrowserLayout();
     });
   }
-  $('#openMuseLoginBtn')?.addEventListener('click', () => openInCurrentView(MUSE_LOGIN_URL));
+  $('#openMuseLoginBtn')?.addEventListener('click', () => openInCurrentView(MUSE_LOGIN_URL, { newTab: true }));
   $('#importCookieBtn')?.addEventListener('click', () => startCookieImport({
     partition,
     label,
@@ -366,7 +535,7 @@ function renderWorkspaceHead() {
 async function clearLoginState({ partition, key, label, onCleared }) {
   if (!confirm(`清除${label}（Cookie + 缓存）？清除后需要重新登录。`)) return;
   closedViewKeys.add(key);
-  browserStates.delete(key);
+  clearTabGroup(key);
   await api.clearPartition(partition).catch(() => {});
   if (onCleared) onCleared();
   scheduleSave();
@@ -485,6 +654,7 @@ function syncBrowserLayout() {
       await api.hideBrowser().catch(() => {});
       return;
     }
+    const tab = activeTab(key);
     await api.showBrowser({
       bounds: {
         x: Math.round(rect.left),
@@ -494,8 +664,9 @@ function syncBrowserLayout() {
       },
       slots: [{
         key,
+        tabId: tab?.id || '',
         partition,
-        initialUrl: isSmoke ? 'about:blank' : activeInitialUrl(),
+        initialUrl: isSmoke ? 'about:blank' : (tab?.url || activeInitialUrl()),
       }],
       activeKey: key,
     }).catch((error) => console.error(error));
@@ -505,7 +676,8 @@ function syncBrowserLayout() {
 function updateToolbarFromState() {
   const key = activeViewKey();
   if (!key) return;
-  const browserState = browserStates.get(key);
+  renderTabs();
+  const browserState = browserStates.get(activeTabViewKey(key)) || browserStates.get(key);
   if (browserState && document.activeElement !== els.addressInput) {
     els.addressInput.value = browserState.url === 'about:blank' ? '' : browserState.url;
   }
@@ -517,7 +689,7 @@ function updateToolbarFromState() {
   }
 }
 
-async function openInCurrentView(url) {
+async function openInCurrentView(url, options = {}) {
   const key = activeViewKey();
   const partition = activePartition();
   if (!key || !partition || !url) return;
@@ -527,16 +699,40 @@ async function openInCurrentView(url) {
     return;
   }
   closedViewKeys.delete(key);
+  const group = ensureTabGroup(key);
+  let tab = activeTab(key);
+  if (options.newTab) {
+    // Platform/login shortcuts open in their own tab (reusing a tab on the
+    // same host) so the page the user was reading stays put.
+    let host = '';
+    try { host = new URL(normalized).hostname; } catch { /* normalized already validated */ }
+    const sameHost = group.tabs.find((item) => {
+      try { return item.url && new URL(item.url).hostname === host; } catch { return false; }
+    });
+    if (sameHost) {
+      group.activeId = sameHost.id;
+      tab = sameHost;
+    } else {
+      tab = newTab(normalized) || tab;
+    }
+  }
+  if (!tab) return;
+  tab.url = normalized;
   if (isAdminSelected()) state.admin.lastUrl = normalized;
   else if (currentAccount()) currentAccount().lastUrl = normalized;
-  scheduleSave();
+  persistTabs(key);
+  renderTabs();
   syncBrowserLayout();
   try {
-    await api.navigateBrowser({ key, partition, url: normalized });
+    const result = await api.navigateBrowser({ key, tabId: tab.id, partition, url: normalized });
+    if (result && result.ok === false) {
+      toast('页面暂时打不开，可再点一次「打开」或用「清缓存重载」');
+      return;
+    }
     els.addressInput.value = normalized;
     setStatus(`正在${activeLabel()}的嵌入浏览器中打开 ${normalized}`);
-  } catch (error) {
-    toast(error.message || '打开失败');
+  } catch {
+    toast('页面暂时打不开，可再点一次「打开」或用「清缓存重载」');
   }
 }
 
@@ -924,7 +1120,7 @@ function renderQueuePanel() {
       renderAll();
       const platform = account.platforms.find((p) => p.id === task.platformId)
         || account.platforms.find((p) => p.name === task.platformName);
-      if (platform?.url) await openInCurrentView(platform.url);
+      if (platform?.url) await openInCurrentView(platform.url, { newTab: true });
       else syncBrowserLayout();
       const text = task.draftContent?.trim() ? task.draftContent : task.instruction;
       await copyText(text, task.draftContent?.trim() ? '文案已复制，在窗口内粘贴发布后回填链接' : '派单指令已复制');
@@ -1046,6 +1242,7 @@ function renderLibraryPanel() {
     </div>`;
   $('#saveLibraryBtn').addEventListener('click', () => {
     state.settings = {
+      ...state.settings,
       stationName: $('#setStationName').value.trim(),
       stationUrl: $('#setStationUrl').value.trim(),
       domain: $('#setDomain').value.trim().replace(/^@/, ''),
@@ -1146,6 +1343,17 @@ function renderSettingsPanel() {
         <button class="btn danger-outline" id="adminClearLoginBtn">清除 Admin 登录状态</button>
       </div>
     </div>
+    <div class="panel-section">
+      <h3>直接运行</h3>
+      <p class="muted small-text">打开电脑就自动打开工作台，新版本自动下载并在退出时安装，不用每次手动启动和下载。只在打包版生效，下次启动时应用。</p>
+      <div class="form-grid" style="margin-top:12px">
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoStartInput" ${state.settings.autoStart !== false ? 'checked' : ''}> 开机自动启动工作台</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="saveDirectRunBtn">保存直接运行设置</button>
+      </div>
+    </div>
     ${account ? `
     <div class="panel-section">
       <h3>当前顶层账号：${escapeHtml(account.name)}</h3>
@@ -1206,11 +1414,17 @@ function renderSettingsPanel() {
     renderAll();
     toast('Admin 已保存');
   });
+  $('#saveDirectRunBtn').addEventListener('click', () => {
+    state.settings.autoStart = $('#autoStartInput').checked;
+    state.settings.autoUpdate = $('#autoUpdateInput').checked;
+    scheduleSave();
+    toast('直接运行设置已保存，下次启动时生效');
+  });
   $('#adminOpenLoginBtn').addEventListener('click', () => {
     selection = 'admin';
     closeDrawer();
     renderAll();
-    openInCurrentView(MUSE_LOGIN_URL);
+    openInCurrentView(MUSE_LOGIN_URL, { newTab: true });
   });
   $('#adminImportCookieBtn').addEventListener('click', () => startCookieImport({
     partition: ADMIN_PARTITION,
@@ -1252,7 +1466,7 @@ function renderSettingsPanel() {
     selectedAccountId = account.id;
     closeDrawer();
     renderAll();
-    openInCurrentView(MUSE_LOGIN_URL);
+    openInCurrentView(MUSE_LOGIN_URL, { newTab: true });
   });
   $('#accountImportCookieBtn').addEventListener('click', () => startCookieImport({
     partition: partitionFor(account),
@@ -1982,6 +2196,11 @@ function bindEvents() {
   els.drawerBackdrop.addEventListener('click', closeDrawer);
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && drawerPanel) closeDrawer();
+    if (drawerPanel || !(event.ctrlKey || event.metaKey)) return;
+    const pressed = String(event.key || '').toLowerCase();
+    if (pressed === 't') { event.preventDefault(); newTab(); }
+    else if (pressed === 'w') { event.preventDefault(); closeTab(activeTab()?.id); }
+    else if (event.key === 'Tab') { event.preventDefault(); nextTab(); }
   });
   els.addAccountBtn.addEventListener('click', addAccount);
   els.backBtn.addEventListener('click', () => browserAction('back'));
@@ -1994,7 +2213,7 @@ function bindEvents() {
   });
   els.externalBtn.addEventListener('click', async () => {
     const key = activeViewKey();
-    const browserState = key ? browserStates.get(key) : null;
+    const browserState = key ? browserStates.get(activeTabViewKey(key)) : null;
     const fallback = isAdminSelected() ? MUSE_LOGIN_URL : currentPlatform()?.url;
     const url = normalizeUrl(browserState?.url || els.addressInput.value || fallback);
     if (!url) {
@@ -2009,7 +2228,7 @@ function bindEvents() {
     const label = activeLabel();
     closedViewKeys.add(key);
     await api.closeBrowser(key).catch(() => {});
-    browserStates.delete(key);
+    clearTabGroup(key);
       syncBrowserLayout();
     setStatus(`${label}的嵌入窗口已关闭，登录状态保留在独立分区中`);
     toast('当前嵌入窗口已关闭，登录状态保留');
@@ -2025,8 +2244,17 @@ function bindEvents() {
   window.addEventListener('resize', syncBrowserLayout);
 
   api.onBrowserState((payload) => {
-    browserStates.set(payload.key, payload);
-    if (payload.url && payload.url !== 'about:blank') {
+    const viewKey = payload.viewKey || payload.key;
+    browserStates.set(viewKey, payload);
+    const group = tabsByKey.get(payload.key);
+    const tab = group?.tabs.find((item) => item.id === payload.tabId);
+    if (tab) {
+      if (payload.url) tab.url = payload.url;
+      if (payload.title) tab.title = payload.title;
+      tab.loading = Boolean(payload.loading);
+      persistTabs(payload.key);
+    }
+    if (payload.url && payload.url !== 'about:blank' && group && group.activeId === payload.tabId) {
       if (payload.key === ADMIN_VIEW_KEY) state.admin.lastUrl = payload.url;
       else {
         const account = state.accounts.find((a) => viewKeyFor(a) === payload.key);
@@ -2035,6 +2263,12 @@ function bindEvents() {
     }
     if (payload.key === activeViewKey()) updateToolbarFromState();
     });
+  api.onBrowserShortcut?.((payload) => {
+    if (payload.key !== activeViewKey()) return;
+    if (payload.action === 'new-tab') newTab();
+    else if (payload.action === 'close-tab') closeTab(payload.tabId || activeTab()?.id);
+    else if (payload.action === 'next-tab') nextTab();
+  });
   api.onBrowserLoadError((payload) => {
     setStatus(`页面加载失败：${payload.errorDescription || payload.errorCode} · ${payload.url || ''}`);
   });
@@ -2043,7 +2277,7 @@ function bindEvents() {
 async function browserAction(action) {
   const key = activeViewKey();
   if (!key) return;
-  await api.browserAction({ key, action }).catch(() => {});
+  await api.browserAction({ key, tabId: activeTab(key)?.id || '', action }).catch(() => {});
 }
 
 async function init() {
@@ -2055,6 +2289,7 @@ async function init() {
     dataPathText: $('#dataPathText'),
     currentInfo: $('#currentInfo'),
     platformRow: $('#platformRow'),
+    tabBar: $('#tabBar'),
     backBtn: $('#backBtn'),
     forwardBtn: $('#forwardBtn'),
     reloadBtn: $('#reloadBtn'),
