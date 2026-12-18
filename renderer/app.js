@@ -1666,7 +1666,6 @@ function renderSettingsPanel() {
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoStartInput" ${state.settings.autoStart !== false ? 'checked' : ''}> 开机自动启动工作台</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoUpdateInput" ${state.settings.autoUpdate !== false ? 'checked' : ''}> 自动检查并下载更新</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoPullInput" ${state.settings.autoPull !== false ? 'checked' : ''}> 源码运行自动拉取 GitHub 更新</label></div>
-        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoSendHandbookInput" ${state.settings.autoSendHandbook !== false ? 'checked' : ''}> 导入 Cookie 后自动发送工作手册</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoDeliverTasksInput" ${state.settings.autoDeliverTasks !== false ? 'checked' : ''}> Admin 派单后直接下达指令到账号窗口</label></div>
         <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="autoConfirmDispatchInput" ${state.settings.autoConfirmDispatch !== false ? 'checked' : ''}> 派单免确认（读到 Admin 计划直接创建并下达）</label></div>
       </div>
@@ -1756,7 +1755,6 @@ function renderSettingsPanel() {
     state.settings.autoStart = $('#autoStartInput').checked;
     state.settings.autoUpdate = $('#autoUpdateInput').checked;
     state.settings.autoPull = $('#autoPullInput').checked;
-    state.settings.autoSendHandbook = $('#autoSendHandbookInput').checked;
     state.settings.autoDeliverTasks = $('#autoDeliverTasksInput').checked;
     state.settings.autoConfirmDispatch = $('#autoConfirmDispatchInput').checked;
     scheduleSave();
@@ -1997,16 +1995,6 @@ async function addAccount() {
       renderAll();
       syncBrowserLayout();
       toast(`已导入 Cookie 并创建 ${account.name}，已打开它自己的单窗口（独立分区，默认 ${account.platforms.length} 个平台）`);
-      if (state.settings.autoSendHandbook !== false) {
-        setTimeout(() => { sendHandbook(account.id).catch(() => {}); }, 1200);
-      } else if (String(state.settings.handbookSourceUrl || '').trim()) {
-        refreshCustomHandbook().then((result) => {
-          if (!result?.ok) return;
-          renderAll();
-          if (drawerPanel === 'settings') renderSettingsPanel();
-          if (drawerPanel === 'queue') renderQueuePanel();
-        }).catch(() => {});
-      }
     },
     onCanceled: async () => {
       finish();

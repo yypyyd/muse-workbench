@@ -58,9 +58,6 @@ function emptySettings() {
     // Source runs poll GitHub and fast-forward themselves (clean tree
     // only), so a pushed fix lands locally without a manual pull.
     autoPull: true,
-    // After a Cookie import creates an account, send its work handbook
-    // (AGENTS.md brief) into the new Muse chat automatically.
-    autoSendHandbook: true,
     // Custom AGENTS.md source (shared by all imported promotion accounts).
     handbookSourceUrl: DEFAULT_HANDBOOK_SOURCE_URL,
     handbookSourceText: '',
