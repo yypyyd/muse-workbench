@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { parseCookieFile } = require('./cookies');
+const { readZipEntries } = require('./archive');
 const Handbook = require('./handbook');
 const AdminAI = require('./admin-ai');
 const Gateway = require('./gateway');
@@ -1302,7 +1303,7 @@ function assertImportPartition(partition) {
   }
 }
 
-ipcMain.handle('cookies:preview-import', async (_event, { partition, label } = {}) => {
+ipcMain.handle('cookies:preview-import', async (_event, { partition, label, allowArchive } = {}) => {
   assertImportPartition(partition);
   if (SMOKE) {
     // Fake cookies only (example.com): lets the smoke run exercise the
@@ -1335,14 +1336,85 @@ ipcMain.handle('cookies:preview-import', async (_event, { partition, label } = {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: `导入 Cookie 到 ${label || partition}`,
     properties: ['openFile'],
-    filters: [
-      { name: 'Cookie 文件', extensions: ['txt', 'json'] },
-      { name: '所有文件', extensions: ['*'] },
-    ],
+    filters: allowArchive
+      ? [
+        { name: 'Cookie 文件或 ZIP 压缩包', extensions: ['txt', 'json', 'zip'] },
+        { name: '所有文件', extensions: ['*'] },
+      ]
+      : [
+        { name: 'Cookie 文件', extensions: ['txt', 'json'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
   });
   if (result.canceled || !result.filePaths.length) return { canceled: true };
   const filePath = result.filePaths[0];
   const stat = await fs.stat(filePath);
+  if (allowArchive && /\.zip$/i.test(filePath)) {
+    if (stat.size > 50 * 1024 * 1024) throw new Error('压缩包过大（超过 50 MB），已拒绝导入');
+    let zip;
+    try {
+      zip = readZipEntries(await fs.readFile(filePath));
+    } catch (error) {
+      throw new Error(error?.message || 'ZIP 压缩包读取失败');
+    }
+    const entries = [];
+    const skippedFiles = [];
+    for (const file of zip.files) {
+      let parsed;
+      try {
+        parsed = parseCookieFile(file.data.toString('utf8'));
+      } catch (error) {
+        skippedFiles.push({ name: file.name, reason: String(error?.message || '解析失败').slice(0, 120) });
+        continue;
+      }
+      if (!parsed.cookies.length) {
+        skippedFiles.push({
+          name: file.name,
+          reason: `没有可导入的 Cookie（过期 ${parsed.skippedExpired}，无效 ${parsed.skippedInvalid}）`,
+        });
+        continue;
+      }
+      entries.push({
+        name: file.name,
+        fileName: path.basename(file.name),
+        cookies: parsed.cookies,
+        summary: {
+          index: entries.length,
+          name: file.name,
+          fileName: path.basename(file.name),
+          format: parsed.format,
+          totalParsed: parsed.totalParsed,
+          importable: parsed.cookies.length,
+          skippedExpired: parsed.skippedExpired,
+          skippedInvalid: parsed.skippedInvalid,
+          domainCounts: parsed.domainCounts,
+        },
+      });
+    }
+    for (const skipped of zip.skipped) {
+      skippedFiles.push({ name: skipped.name, reason: skipped.reason });
+    }
+    if (!entries.length) throw new Error('压缩包里没有可用的 Cookie 文件');
+    const importId = crypto.randomUUID();
+    pendingCookieImports.set(importId, {
+      batch: true,
+      label: label || partition,
+      entries,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    return {
+      canceled: false,
+      batch: true,
+      empty: false,
+      importId,
+      fileName: path.basename(filePath),
+      format: 'ZIP',
+      totalFiles: entries.length + skippedFiles.length,
+      validFiles: entries.length,
+      skippedFiles,
+      entries: entries.map((entry) => entry.summary),
+    };
+  }
   if (stat.size > 5 * 1024 * 1024) throw new Error('Cookie 文件过大（超过 5 MB），已拒绝导入');
   const content = await fs.readFile(filePath, 'utf8');
   const parsed = parseCookieFile(content);
@@ -1398,6 +1470,53 @@ ipcMain.handle('cookies:confirm-import', async (_event, { importId } = {}) => {
   if (pending.expiresAt < Date.now()) throw new Error('导入预览已过期，请重新选择文件');
   const result = await writeCookies(pending.partition, pending.cookies);
   return { ok: true, ...result, total: pending.cookies.length };
+});
+
+ipcMain.handle('cookies:confirm-batch-import', async (_event, { importId, partitions } = {}) => {
+  const pending = pendingCookieImports.get(importId);
+  if (!pending || !pending.batch) throw new Error('批量导入预览已失效，请重新选择压缩包');
+  pendingCookieImports.delete(importId);
+  if (pending.expiresAt < Date.now()) throw new Error('导入预览已过期，请重新选择压缩包');
+  if (!Array.isArray(partitions) || partitions.length !== pending.entries.length) {
+    throw new Error('账号分配数量与压缩包内的 Cookie 文件不匹配');
+  }
+  const seen = new Set();
+  for (const partition of partitions) {
+    assertImportPartition(partition);
+    if (seen.has(partition)) throw new Error('批量导入的分区重复');
+    seen.add(partition);
+  }
+  const results = [];
+  for (let i = 0; i < pending.entries.length; i += 1) {
+    const entry = pending.entries[i];
+    const partition = partitions[i];
+    try {
+      const written = await writeCookies(partition, entry.cookies);
+      results.push({
+        index: i,
+        name: entry.name,
+        fileName: entry.fileName,
+        partition,
+        ok: written.written > 0,
+        written: written.written,
+        failed: written.failed,
+        failures: written.failures,
+      });
+    } catch (error) {
+      results.push({
+        index: i,
+        name: entry.name,
+        fileName: entry.fileName,
+        partition,
+        ok: false,
+        written: 0,
+        failed: entry.cookies.length,
+        failures: [],
+        error: String(error?.message || '写入失败').slice(0, 200),
+      });
+    }
+  }
+  return { ok: results.some((item) => item.ok), results };
 });
 
 ipcMain.handle('cookies:cancel-import', (_event, { importId } = {}) => {

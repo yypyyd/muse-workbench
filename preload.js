@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('workbench', {
   openExternal: (url) => ipcRenderer.invoke('browser:open-external', { url }),
   previewCookieImport: (payload) => ipcRenderer.invoke('cookies:preview-import', payload),
   confirmCookieImport: (importId) => ipcRenderer.invoke('cookies:confirm-import', { importId }),
+  confirmBatchCookieImport: (payload) => ipcRenderer.invoke('cookies:confirm-batch-import', payload),
   cancelCookieImport: (importId) => ipcRenderer.invoke('cookies:cancel-import', { importId }),
   copyText: (text) => ipcRenderer.invoke('clipboard:copy', { text }),
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),

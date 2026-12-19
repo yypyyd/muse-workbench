@@ -579,20 +579,7 @@ async function clearLoginState({ partition, key, label, onCleared }) {
 
 let pendingCookieImport = null;
 
-async function startCookieImport({ partition, label, onImported, onCanceled, onFailed, confirmButtonText, requireWritten }) {
-  let preview;
-  try {
-    preview = await api.previewCookieImport({ partition, label });
-  } catch (error) {
-    toast(error.message || 'Cookie 文件读取失败');
-    if (onFailed) await onFailed(error);
-    return;
-  }
-  if (!preview || preview.canceled) {
-    if (onCanceled) await onCanceled('file');
-    return;
-  }
-  pendingCookieImport = { preview, label, partition, onImported, onCanceled, onFailed, confirmButtonText, requireWritten };
+function showSingleCookiePreviewModal(preview, label, confirmButtonText) {
   const domains = Object.entries(preview.domainCounts || {})
     .sort((a, b) => b[1] - a[1])
     .map(([domain, count]) => `<li>${escapeHtml(domain)}：${count} 条</li>`)
@@ -613,15 +600,122 @@ async function startCookieImport({ partition, label, onImported, onCanceled, onF
   api.hideBrowser().catch(() => {});
 }
 
+function showBatchCookiePreviewModal(preview, label, pendingAccounts) {
+  const rows = (preview.entries || []).map((entry) => {
+    const extra = [];
+    if (entry.skippedExpired) extra.push(`跳过过期 ${entry.skippedExpired} 条`);
+    if (entry.skippedInvalid) extra.push(`无效 ${entry.skippedInvalid} 条`);
+    return `<li><strong>${escapeHtml(entry.name || entry.fileName || '')}</strong>：可导入 ${entry.importable} 条${extra.length ? `（${extra.join('，')}）` : ''}</li>`;
+  }).join('');
+  const skipped = (preview.skippedFiles || []).slice(0, 12)
+    .map((item) => `<li>${escapeHtml(item.name || '')}：${escapeHtml(item.reason || '已跳过')}</li>`)
+    .join('');
+  const skippedMore = (preview.skippedFiles || []).length > 12
+    ? `<p class="muted small-text">另有 ${preview.skippedFiles.length - 12} 个文件已跳过</p>`
+    : '';
+  els.cookieModalBody.innerHTML = `
+    <p>压缩包：<strong>${escapeHtml(preview.fileName || '')}</strong>（ZIP）</p>
+    <p>将创建 <strong>${pendingAccounts.length}</strong> 个 Muse 账号（每个 Cookie 文件一个账号，各自使用独立分区）。</p>
+    <p>可导入文件 ${preview.validFiles || pendingAccounts.length} 个${(preview.skippedFiles || []).length ? `，跳过 ${preview.skippedFiles.length} 个` : ''}：</p>
+    <ul>${rows}</ul>
+    ${skipped ? `<p style="margin-top:8px">已跳过：</p><ul>${skipped}</ul>${skippedMore}` : ''}
+    <div class="warning-box">Cookie 是登录凭证。确认压缩包来源可信后再导入；不要把 Cookie 文件发给任何人，导入后建议删除原始压缩包。导入后不会自动写入 AGENTS.md，需要时请手动点对应账号的「工作手册」→「发送手册」。</div>`;
+  els.cookieConfirmBtn.disabled = !pendingAccounts.length;
+  els.cookieConfirmBtn.textContent = pendingAccounts.length
+    ? `确认导入并创建 ${pendingAccounts.length} 个 Muse`
+    : '没有可导入的 Cookie';
+  els.cookieModalBackdrop.classList.remove('hidden');
+  api.hideBrowser().catch(() => {});
+}
+
+async function startCookieImport({ partition, label, onImported, onCanceled, onFailed, confirmButtonText, requireWritten }) {
+  let preview;
+  try {
+    preview = await api.previewCookieImport({ partition, label });
+  } catch (error) {
+    toast(error.message || 'Cookie 文件读取失败');
+    if (onFailed) await onFailed(error);
+    return;
+  }
+  if (!preview || preview.canceled) {
+    if (onCanceled) await onCanceled('file');
+    return;
+  }
+  pendingCookieImport = { preview, label, partition, onImported, onCanceled, onFailed, confirmButtonText, requireWritten };
+  showSingleCookiePreviewModal(preview, label, confirmButtonText);
+}
+
 async function rollbackPendingImport(pending) {
   // Clear the staging partition so a cancelled/failed new-Muse import
   // leaves no half-created account or stray cookies behind.
-  if (pending?.partition) await api.clearPartition(pending.partition).catch(() => {});
+  const partitions = Array.isArray(pending?.partitions)
+    ? pending.partitions
+    : (pending?.partition ? [pending.partition] : []);
+  for (const partition of new Set(partitions)) {
+    await api.clearPartition(partition).catch(() => {});
+  }
+}
+
+async function confirmBatchCookieImport(pending) {
+  const { preview, label, pendingAccounts, onImported, onFailed } = pending;
+  els.cookieConfirmBtn.disabled = true;
+  try {
+    const result = await api.confirmBatchCookieImport({
+      importId: preview.importId,
+      partitions: pendingAccounts.map(partitionFor),
+    });
+    pendingCookieImport = null;
+    els.cookieModalBackdrop.classList.add('hidden');
+    const results = Array.isArray(result?.results) ? result.results : [];
+    const created = [];
+    const failed = [];
+    for (const item of results) {
+      const account = pendingAccounts[item.index];
+      if (!account) continue;
+      if (item.ok) {
+        const committed = WS.commitPendingAccount(state, account);
+        if (committed) created.push({ account: committed, result: item });
+        else await api.clearPartition(partitionFor(account)).catch(() => {});
+      } else {
+        failed.push(account);
+        await api.clearPartition(partitionFor(account)).catch(() => {});
+      }
+    }
+    if (!created.length) {
+      await rollbackPendingImport(pending);
+      toast(`压缩包导入失败${failed.length ? `，${failed.length} 个文件未能写入 Cookie` : ''}，未创建账号`);
+      if (onFailed) await onFailed(new Error('no cookies written'));
+      syncBrowserLayout();
+      return;
+    }
+    const first = created[0].account;
+    selection = first.id;
+    selectedAccountId = first.id;
+    selectedPlatformId = first.platforms[0]?.id ?? null;
+    for (const { account } of created) closedViewKeys.delete(viewKeyFor(account));
+    scheduleSave();
+    renderAll();
+    syncBrowserLayout();
+    const failedNames = failed.map((account) => account.name).join('、');
+    toast(`已从压缩包创建 ${created.length} 个 Muse 账号${failed.length ? `，跳过 ${failed.length} 个失败文件${failedNames ? `（${failedNames}）` : ''}` : ''}`);
+    if (onImported) await onImported({ created, failed: failed.length });
+  } catch (error) {
+    pendingCookieImport = null;
+    els.cookieModalBackdrop.classList.add('hidden');
+    await rollbackPendingImport(pending);
+    toast(`${error.message || '压缩包导入失败'}，未创建账号`);
+    if (onFailed) await onFailed(error);
+    syncBrowserLayout();
+  }
 }
 
 async function confirmCookieImport() {
   if (!pendingCookieImport?.preview?.importId) return;
   const pending = pendingCookieImport;
+  if (pending.preview.batch) {
+    await confirmBatchCookieImport(pending);
+    return;
+  }
   const { preview, label, onImported, onFailed, requireWritten } = pending;
   els.cookieConfirmBtn.disabled = true;
   try {
@@ -1974,18 +2068,79 @@ async function addAccount() {
     return;
   }
   addingClaude = true;
-  const pending = WS.createPendingAccount(state, state.settings.domain, nextId);
-  pending.lastUrl = MUSE_LOGIN_URL;
-  const partition = partitionFor(pending);
   const finish = () => { addingClaude = false; };
-  await startCookieImport({
-    partition,
-    label: `新建 Muse（${pending.name}）`,
+  const anchor = WS.createPendingAccount(state, state.settings.domain, nextId);
+  anchor.lastUrl = MUSE_LOGIN_URL;
+  const anchorPartition = partitionFor(anchor);
+  let preview;
+  try {
+    preview = await api.previewCookieImport({
+      partition: anchorPartition,
+      label: '新建 Muse',
+      allowArchive: true,
+    });
+  } catch (error) {
+    finish();
+    await api.clearPartition(anchorPartition).catch(() => {});
+    toast(error.message || 'Cookie 文件读取失败');
+    syncBrowserLayout();
+    return;
+  }
+  if (!preview || preview.canceled) {
+    finish();
+    await api.clearPartition(anchorPartition).catch(() => {});
+    toast('已取消新增 Muse，未创建账号');
+    syncBrowserLayout();
+    return;
+  }
+  if (preview.batch) {
+    await api.clearPartition(anchorPartition).catch(() => {});
+    const baseSeq = state.accounts.reduce((max, account) => Math.max(max, account.seq || 0), 0) + 1;
+    const pendingAccounts = (preview.entries || []).map((entry, index) => {
+      const account = WS.createAccount(baseSeq + index, state.settings.domain, nextId);
+      account.loginStatus = '已导入 Cookie';
+      account.createdVia = 'cookie-import';
+      account.lastUrl = MUSE_LOGIN_URL;
+      return account;
+    });
+    if (!pendingAccounts.length) {
+      finish();
+      toast('压缩包里没有可用的 Cookie 文件');
+      syncBrowserLayout();
+      return;
+    }
+    const label = `新建 Muse（${preview.fileName || '压缩包'}）`;
+    pendingCookieImport = {
+      preview,
+      label,
+      partitions: pendingAccounts.map(partitionFor),
+      pendingAccounts,
+      confirmButtonText: `确认导入并创建 ${pendingAccounts.length} 个 Muse`,
+      requireWritten: true,
+      onImported: () => { finish(); },
+      onCanceled: async () => {
+        finish();
+        toast('已取消压缩包导入，未创建账号');
+        syncBrowserLayout();
+      },
+      onFailed: async () => {
+        finish();
+        syncBrowserLayout();
+      },
+    };
+    showBatchCookiePreviewModal(preview, label, pendingAccounts);
+    return;
+  }
+  const label = `新建 Muse（${anchor.name}）`;
+  pendingCookieImport = {
+    preview,
+    label,
+    partition: anchorPartition,
     confirmButtonText: '确认导入并创建 Muse',
     requireWritten: true,
     onImported: () => {
       finish();
-      const account = WS.commitPendingAccount(state, pending);
+      const account = WS.commitPendingAccount(state, anchor);
       if (!account) return;
       selection = account.id;
       selectedAccountId = account.id;
@@ -1998,7 +2153,7 @@ async function addAccount() {
     },
     onCanceled: async () => {
       finish();
-      await api.clearPartition(partition).catch(() => {});
+      await api.clearPartition(anchorPartition).catch(() => {});
       toast('已取消新增 Muse，未创建账号');
       syncBrowserLayout();
     },
@@ -2006,7 +2161,8 @@ async function addAccount() {
       finish();
       syncBrowserLayout();
     },
-  });
+  };
+  showSingleCookiePreviewModal(preview, label, '确认导入并创建 Muse');
 }
 
 // --- Admin AI console -------------------------------------------------------

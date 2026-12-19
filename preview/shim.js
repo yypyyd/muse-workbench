@@ -314,6 +314,13 @@ domainCounts: { 'muse.ai': 3},
 label,
 }),
 confirmCookieImport: async () => ({ written: 3, failed: 0, preview: true}),
+confirmBatchCookieImport: async ({ importId, partitions } = {}) => ({
+  ok: true,
+  preview: true,
+  results: (partitions || []).map((partition, index) => ({
+    index, partition, ok: true, written: 3, failed: 0, failures: [],
+  })),
+}),
 cancelCookieImport: async () => ({ ok: true}),
 
 sendChatMessage: async () => ({ ok: true, verified: true }),
